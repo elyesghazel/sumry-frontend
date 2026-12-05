@@ -504,7 +504,7 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
 /* ---------------------------------------------------------------- today */
 
 .today { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-.today-main, .today-side { display: grid; gap: 18px; min-width: 0; }
+.today-main, .today-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .hero-split { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .hero-split .hero-value { color: inherit; }
 .hero-split .hero-value.neg { color: var(--neg); }

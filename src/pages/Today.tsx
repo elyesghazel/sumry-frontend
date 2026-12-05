@@ -346,9 +346,9 @@ function InboxRow({
       return (
         <div className="it">
           <span className="dot" style={{ background: 'var(--neg)' }} />
-          <div className="grow">
+          <div className="grow" style={{ minWidth: 0 }}>
             <div className="truncate">{item.budget.categoryLabel} over budget</div>
-            <div className="tiny faint num money">{formatAmount(item.budget.spentAmount)} of {formatAmount(item.budget.effectiveLimit)} · {budgetShareLabel(budgetPot(item.budget), formatAmount)} · {item.budget.daysLeft} d left</div>
+            <div className="tiny faint num money truncate" title={`${formatAmount(item.budget.spentAmount)} of ${formatAmount(item.budget.effectiveLimit)}`}>{budgetShareLabel(budgetPot(item.budget), formatAmount)} · {item.budget.daysLeft} d left</div>
           </div>
           <div className="it-actions">
             <button className="btn sm" onClick={() => navigate('plan', { pot: item.budget.budgetId })}>Open</button>
