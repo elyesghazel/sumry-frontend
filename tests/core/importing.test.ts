@@ -6,6 +6,7 @@ import {
   importSections,
   initialChoices,
   planCommit,
+  bankAmount,
   reconcileOffer,
   rowStatus,
   rowsForCheck,
@@ -165,6 +166,16 @@ describe('import review (v2)', () => {
     expect(again.fix).toBe(0);
     expect(again.input.adjust).toBeUndefined();
     expect(again.input.rows.find((r) => r.line === 3)?.note).toBe('EUR 5.00 + fee 0.08');
+  });
+
+  it('sets a summed entry to the group total when a group is confirmed', () => {
+    // Four Meta charges 12.71 logged as one 12.54 entry; every row carries the group's diff.
+    const g = (line: number, amount: number) => row({ line, amount, duplicate: true, status: 'probable', group: 'g1', diff: 0.17, matchIds: ['e1'] });
+    const rows = [g(1, 3.57), g(2, 2.03), g(3, 2.03), g(4, 5.08)];
+    expect(bankAmount(rows[0], rows)).toBe(12.71);
+    const c = initialChoices(rows);
+    for (const r of rows) c[r.line] = { ...c[r.line], verdict: 'confirmed' };
+    expect(planCommit(preview(rows), c).input.adjust).toEqual([{ entryId: 'e1', amount: 12.71 }]);
   });
 
   it('counts rows still missing a category', () => {

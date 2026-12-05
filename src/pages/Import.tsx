@@ -28,6 +28,7 @@ import {
   isIncoming,
   maskIbansIn,
   planCommit,
+  bankAmount,
   planLimitOf,
   reconcileOffer,
   repayQuick,
@@ -539,7 +540,7 @@ function Block({ block, status, choices, categories, verdicts, defaults, setChoi
     <div className={`imp-card imp-group ${status}`}>
       {block.reason ? <div className="imp-group-head small"><span className="caption">together</span> {block.reason}</div> : null}
       <div className="imp-group-rows">{inner}</div>
-      {status === 'probable' ? <MatchInfo r={block.rows[0]} group /> : null}
+      {status === 'probable' ? <MatchInfo r={block.rows[0]} rows={block.rows} group /> : null}
       {actions}
     </div>
   );
@@ -659,10 +660,15 @@ function MatchRow({ r, status, compact }: { r: ImportRow; status: ImportStatus; 
   );
 }
 
-function MatchInfo({ r, group }: { r: ImportRow; group?: boolean }) {
+function MatchInfo({ r, rows, group }: { r: ImportRow; rows?: ImportRow[]; group?: boolean }) {
   const parts: string[] = [];
   if (r.reason && !group) parts.push(r.reason);
-  if (r.diff != null && Math.abs(r.diff) >= 0.005) parts.push(`bank ${formatAmount(r.amount)} vs logged ${formatAmount(r.amount - r.diff)}`);
+  if (r.diff != null && Math.abs(r.diff) >= 0.005) {
+    // Rows in a group share one diff against one entry: compare the group's total.
+    const bank = bankAmount(r, rows ?? [r]);
+    parts.push(`bank ${formatAmount(bank)} vs logged ${formatAmount(bank - r.diff)}`);
+  }
+  if (!parts.length && !(r.matchNote && !group)) return null;
   return (
     <div className="small imp-why">
       {r.matchNote && !group ? <div>Matches <strong>{r.matchNote}</strong></div> : null}

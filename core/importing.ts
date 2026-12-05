@@ -245,6 +245,12 @@ export type CommitPlan = {
   pending: number;
 };
 
+/** What the bank booked for a match: the row, or the total of the rows a group logged as one entry. */
+export function bankAmount(r: ImportRow, rows: ImportRow[]): number {
+  const same = rows.filter((x) => x.kind === r.kind);
+  return Math.round(same.reduce((sum, x) => sum + x.amount, 0) * 100) / 100;
+}
+
 /** Turns the review screen's choices into the commit request. */
 export function planCommit(
   preview: ImportPreview,
@@ -261,7 +267,7 @@ export function planCommit(
     if (rowStatus(r) === 'probable' && c.verdict === 'pending') pending++;
     if (status === 'probable' && c.verdict === 'confirmed' && r.diff != null && Math.abs(r.diff) >= 0.005) {
       const id = matchedEntryId(r);
-      if (id) adjust.set(id, r.amount);
+      if (id) adjust.set(id, bankAmount(r, r.group ? preview.rows.filter((x) => x.group === r.group) : [r]));
     }
     if (status !== 'new' || !c.include) continue;
     const category = c.category || null;
