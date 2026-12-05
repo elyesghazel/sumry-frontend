@@ -271,7 +271,7 @@ function PotDetail({ pot, onClose, onEditBudget, onEditGoal, onContribute }: { p
       </>}>
         <div className="row-between" style={{ alignItems: 'baseline' }}>
           <span className={`serif money ${pot.status === 'over' ? 'neg' : ''}`} style={{ fontSize: 34 }}>{formatAmount(b.spentAmount)}</span>
-          <span className="small muted">of <span className="num money">{formatAmount(b.effectiveLimit)}</span>{b.carry ? <span className="tiny faint"> ({formatSigned(b.carry)} carried)</span> : null}</span>
+          <span className="small muted">of <span className="num money">{formatAmount(b.effectiveLimit)}</span>{b.carry ? <span className="tiny faint"> ({formatSigned(b.carry)} carried{b.rolloverSince ? ` since ${formatShortDate(b.rolloverSince)}` : ''})</span> : null}</span>
         </div>
         <Meter ratio={pot.ratio} tone={pot.status === 'over' ? 'over' : pot.status === 'warn' ? 'warn' : 'ok'} />
         <div className="stats" style={{ marginTop: 6 }}>

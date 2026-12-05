@@ -107,6 +107,8 @@ export type Budget = {
   period: BudgetPeriod;
   rollover: boolean;
   startDay: number;
+  /** When rollover was switched on; carry starts with that period. Null while off, missing on older servers. */
+  rolloverSince?: string | null;
 };
 
 export type BudgetProgress = {
@@ -125,6 +127,7 @@ export type BudgetProgress = {
   periodEnd: string;
   daysLeft: number;
   rollover: boolean;
+  rolloverSince?: string | null;
   carry: number;
   effectiveLimit: number;
   pace: 'under' | 'on' | 'over';
