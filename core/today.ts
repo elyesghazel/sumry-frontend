@@ -1,6 +1,6 @@
 import type { Account, Budget, BudgetProgress, Occurrence, SafeToSpend, Transaction } from './types';
 import { addDays, categoryBreakdown, daysBetween, pctChange, type CategorySlice, type Range } from './analytics';
-import { baseOf, isTransfer, isoDay, signOf, startOfDay } from './format';
+import { baseOf, isTransfer, isoDay, ownBaseOf, signOf, startOfDay } from './format';
 
 /**
  * Pure derivations behind the Today screen on both platforms: the "Needs you" inbox,
@@ -138,7 +138,7 @@ const expenseIn = (transactions: Transaction[], range: Range): number => {
   for (const t of transactions) {
     if (isTransfer(t.kind) || signOf(t.kind) > 0) continue;
     const ms = new Date(t.date).getTime();
-    if (ms >= range.from.getTime() && ms <= range.to.getTime()) sum += baseOf(t);
+    if (ms >= range.from.getTime() && ms <= range.to.getTime()) sum += ownBaseOf(t);
   }
   return sum;
 };

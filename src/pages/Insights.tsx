@@ -9,7 +9,7 @@ import {
   formatAmount,
   isTransfer,
   signOf,
-  baseOf,
+  ownBaseOf,
   calendarHeat,
   categoryBreakdown,
   inRange,
@@ -70,7 +70,7 @@ function Overview({ setTab }: { setTab: (t: Tab) => void }) {
     const sums = new Array(7).fill(0);
     for (const tx of transactions) {
       if (isTransfer(tx.kind) || signOf(tx.kind) > 0 || !inRange(tx, range)) continue;
-      sums[new Date(tx.date).getDay()] += baseOf(tx);
+      sums[new Date(tx.date).getDay()] += ownBaseOf(tx);
     }
     return [1, 2, 3, 4, 5, 6, 0].map((i) => ({ label: names[i], value: sums[i] }));
   }, [transactions, range]);

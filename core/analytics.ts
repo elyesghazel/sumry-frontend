@@ -1,5 +1,5 @@
 import type { Account, Transaction } from './types';
-import { baseOf, isTransfer, signOf, startOfDay } from './format';
+import { isTransfer, ownBaseOf, signOf, startOfDay } from './format';
 
 export type Range = { from: Date; to: Date; label: string; days: number };
 
@@ -68,7 +68,11 @@ export const inRange = (tx: Transaction, range: Range): boolean => {
 
 export type Totals = { income: number; expense: number; net: number; count: number };
 
-/** Income/expense totals. Transfers are excluded — they are neither. */
+/**
+ * Income/expense totals. Transfers are excluded — they are neither. Like every spending and
+ * income figure here it counts the user's own share (`ownAmount`): money laid out for
+ * someone who pays it back is not spending, and the repayment is not income.
+ */
 export function totals(transactions: Transaction[], range: Range): Totals {
   let income = 0;
   let expense = 0;
@@ -76,8 +80,8 @@ export function totals(transactions: Transaction[], range: Range): Totals {
   for (const tx of transactions) {
     if (isTransfer(tx.kind) || !inRange(tx, range)) continue;
     count++;
-    if (signOf(tx.kind) > 0) income += baseOf(tx);
-    else expense += baseOf(tx);
+    if (signOf(tx.kind) > 0) income += ownBaseOf(tx);
+    else expense += ownBaseOf(tx);
   }
   return { income, expense, net: income - expense, count };
 }
@@ -144,7 +148,7 @@ export function spendBuckets(transactions: Transaction[], range: Range): Bucket[
   for (const tx of transactions) {
     if (isTransfer(tx.kind) || signOf(tx.kind) > 0 || !inRange(tx, range)) continue;
     const bucket = buckets.get(makeKey(new Date(tx.date)));
-    if (bucket) bucket.value += baseOf(tx);
+    if (bucket) bucket.value += ownBaseOf(tx);
   }
 
   return [...buckets.values()];
@@ -162,7 +166,7 @@ export function categoryBreakdown(
     if (isTransfer(tx.kind) || signOf(tx.kind) > 0 || !inRange(tx, range)) continue;
     const label = tx.categoryLabel ?? 'Uncategorised';
     const entry = totalsByLabel.get(label) ?? { value: 0, count: 0 };
-    entry.value += baseOf(tx);
+    entry.value += ownBaseOf(tx);
     entry.count += 1;
     totalsByLabel.set(label, entry);
   }
@@ -198,8 +202,8 @@ export function monthlySeries(transactions: Transaction[], months: number): Mont
     const d = new Date(tx.date);
     const point = index.get(`${d.getFullYear()}-${d.getMonth()}`);
     if (!point) continue;
-    if (signOf(tx.kind) > 0) point.income += baseOf(tx);
-    else point.expense += baseOf(tx);
+    if (signOf(tx.kind) > 0) point.income += ownBaseOf(tx);
+    else point.expense += ownBaseOf(tx);
   }
 
   return points;
@@ -218,7 +222,7 @@ export function frequentDescriptions(
     if (!label) continue;
     const entry = map.get(label) ?? { count: 0, total: 0 };
     entry.count += 1;
-    entry.total += baseOf(tx);
+    entry.total += ownBaseOf(tx);
     map.set(label, entry);
   }
   return [...map.entries()]
@@ -331,7 +335,7 @@ export function sankeyData(
     if (isTransfer(tx.kind) || !inRange(tx, range)) continue;
     const label = tx.categoryLabel ?? 'Uncategorised';
     const m = signOf(tx.kind) > 0 ? income : expense;
-    m.set(label, (m.get(label) ?? 0) + baseOf(tx));
+    m.set(label, (m.get(label) ?? 0) + ownBaseOf(tx));
   }
   const nodes: SankeyData['nodes'] = [];
   const links: SankeyData['links'] = [];
@@ -380,7 +384,7 @@ export function calendarHeat(transactions: Transaction[], weeks = 26, now = new 
   for (const tx of transactions) {
     if (isTransfer(tx.kind) || signOf(tx.kind) > 0) continue;
     const key = startOfDay(new Date(tx.date)).toISOString().slice(0, 10);
-    map.set(key, (map.get(key) ?? 0) + baseOf(tx));
+    map.set(key, (map.get(key) ?? 0) + ownBaseOf(tx));
   }
   const values = [...map.values()].filter((v) => v > 0).sort((a, b) => a - b);
   const q = (p: number) => values[Math.min(values.length - 1, Math.floor(p * values.length))] ?? 0;
@@ -407,8 +411,8 @@ export function yearOverYear(transactions: Transaction[], now = new Date()): YoY
   for (const tx of transactions) {
     if (isTransfer(tx.kind) || signOf(tx.kind) > 0) continue;
     const d = new Date(tx.date);
-    if (d.getFullYear() === year) cur[d.getMonth()] += baseOf(tx);
-    else if (d.getFullYear() === year - 1) prev[d.getMonth()] += baseOf(tx);
+    if (d.getFullYear() === year) cur[d.getMonth()] += ownBaseOf(tx);
+    else if (d.getFullYear() === year - 1) prev[d.getMonth()] += ownBaseOf(tx);
   }
   return cur.map((v, i) => ({
     label: new Date(year, i, 1).toLocaleDateString(undefined, { month: 'short' }),

@@ -21,6 +21,18 @@ export const formatSigned = (value: number): string =>
 export const baseOf = (tx: { amount: number; baseAmount?: number | null }): number =>
   tx.baseAmount ?? tx.amount;
 
+/**
+ * The part of a transaction that is really the user's, in base currency: what spending and
+ * income statistics add up. An expense someone pays back counts only for the share left
+ * (`ownAmount`), and so does income that settled such a debt. Balances keep `amount`.
+ */
+export const ownBaseOf = (tx: { amount: number; baseAmount?: number | null; ownAmount?: number | null }): number => {
+  const base = baseOf(tx);
+  const own = tx.ownAmount;
+  if (own === undefined || own === null || !Number.isFinite(own) || !tx.amount) return base;
+  return base * (Math.min(Math.max(own, 0), tx.amount) / tx.amount);
+};
+
 export const isoDay = (d: Date): string => {
   // Local calendar date, not the UTC one — a late-evening entry must not shift a day.
   const off = d.getTimezoneOffset() * 60000;

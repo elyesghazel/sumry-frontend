@@ -56,6 +56,15 @@ export type Transaction = {
   fxRate: number;
   /** The amount in the user's base currency — what reports add up. */
   baseAmount: number;
+  /** Expense: the part people pay back (open or settled receivables). 0 or missing when none. */
+  reimbursable?: number;
+  /** Income / transfer in: the part used to settle receivables. 0 or missing when none. */
+  repayment?: number;
+  /**
+   * amount − reimbursable (expense) or amount − repayment (income), account currency. What
+   * spending and income statistics count; balances keep using `amount`. Missing on older servers.
+   */
+  ownAmount?: number;
 };
 
 export type TransactionPage = {
