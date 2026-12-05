@@ -1,31 +1,49 @@
 import { useMemo, useState } from 'react';
 import {
+  type Category,
   type ImportCheck,
+  type ImportCheckSuggestion,
   type ImportPreview,
+  type ImportRow,
+  type ImportStatus,
   type ReconcileOffer,
+  type RowBlock,
+  type RowChoice,
   type StatementFileKind,
+  CURRENCY,
   MAX_IMPORT_BYTES,
   aiAllowed,
+  balanceCheck,
   blockedBy,
+  cents,
+  effectiveStatus,
   formatAmount,
   formatShortDate,
   formatSigned,
+  fxNote,
   importFormatFor,
+  importSections,
+  initialChoices,
+  isIncoming,
   maskIbansIn,
+  planCommit,
   planLimitOf,
   reconcileOffer,
+  repayQuick,
   rowsForCheck,
   splitImportWarnings,
   statementFileKind,
 } from '../../core';
 import { api } from '../api';
 import { href, useStore, type Route } from '../store';
-import { ErrorLine, Field, Section, Tag } from '../ui';
+import { ErrorLine, Field, Section, Switch, Tag } from '../ui';
 import { PageHead } from '../components/Nav';
 import { AccountSelect, CategorySelect } from '../components/Editor';
 import { PlanNotice } from '../components/PlanNotice';
+import { PersonInput } from '../components/Receivables';
 
 type Picked = { name: string; kind: StatementFileKind; size: number; csv?: string; base64?: string };
+type Filter = 'all' | ImportStatus;
 
 const readAs = (f: File, how: 'text' | 'dataUrl') =>
   new Promise<string>((resolve, reject) => {
@@ -37,10 +55,17 @@ const readAs = (f: File, how: 'text' | 'dataUrl') =>
   });
 
 const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const parseNum = (s: string) => Number.parseFloat(s.replace(/['\s]/g, '').replace(',', '.'));
+
+const STATUS: Record<ImportStatus, { title: string; chip: string; tone: string }> = {
+  new: { title: 'New', chip: 'New', tone: 'new' },
+  probable: { title: 'Probably this one — confirm', chip: 'Confirm', tone: 'probable' },
+  logged: { title: 'Already logged', chip: 'Logged', tone: 'logged' },
+};
 
 /**
- * Statement import: pick a PDF, camt.053 XML or CSV, check the preview, book it, then
- * line the account up with what the statement says it closed at.
+ * Statement import: pick a PDF, camt.053 XML or CSV, review what is new, what probably
+ * matches and what is already logged, book it, then line the account up with the statement.
  */
 export function Import({ route }: { route: Route }) {
   const { accounts, categories, transactions, token, profile, refresh, toast } = useStore();
@@ -54,13 +79,16 @@ export function Import({ route }: { route: Route }) {
   const [file, setFile] = useState<Picked | null>(null);
   const [paste, setPaste] = useState('');
   const [showPaste, setShowPaste] = useState(false);
+  const [bankToday, setBankToday] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [choices, setChoices] = useState<Record<number, { include: boolean; category: string }>>({});
+  const [choices, setChoices] = useState<Record<number, RowChoice>>({});
   const [defExp, setDefExp] = useState('');
   const [defInc, setDefInc] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [collapsed, setCollapsed] = useState<Record<ImportStatus, boolean>>({ new: false, probable: false, logged: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ booked: number; skipped: string[] } | null>(null);
+  const [done, setDone] = useState<{ booked: number; fixed: number; skipped: { line: number; reason: string }[] } | null>(null);
   const [doneTo, setDoneTo] = useState<string | null>(null);
   const [offer, setOffer] = useState<ReconcileOffer | null>(null);
   const [check, setCheck] = useState<ImportCheck | null>(null);
@@ -92,22 +120,24 @@ export function Import({ route }: { route: Route }) {
     }
   };
 
+  const bankValue = parseNum(bankToday);
   const run = async () => {
     if (!token || !accountId) return;
     const csv = file?.csv ?? (paste.trim() ? paste : undefined);
     if (!file && !csv) return;
     setBusy(true); setError(null); setDone(null); setOffer(null);
+    const currentBalance = bankToday.trim() && Number.isFinite(bankValue) ? bankValue : undefined;
     try {
       const p = await api.importPreview(
         token,
         file?.base64
-          ? { accountId, format: importFormatFor(file.kind), fileBase64: file.base64, fileName: file.name }
-          : { accountId, csv },
+          ? { accountId, format: importFormatFor(file.kind), fileBase64: file.base64, fileName: file.name, currentBalance }
+          : { accountId, csv, currentBalance },
       );
-      setPreview(p); setCheck(null); setRemoved(new Set());
-      const c: typeof choices = {};
-      for (const r of p.rows) c[r.line] = { include: !r.duplicate, category: r.categoryLabel ?? '' };
-      setChoices(c);
+      setPreview(p); setCheck(null); setRemoved(new Set()); setFilter('all');
+      setCollapsed({ new: false, probable: false, logged: true });
+      setChoices(initialChoices(p.rows));
+      window.scrollTo({ top: 0 });
     } catch (e) {
       fail(e, 'Could not read the file');
       setPreview(null);
@@ -115,6 +145,15 @@ export function Import({ route }: { route: Route }) {
       setBusy(false);
     }
   };
+
+  const setChoice = (line: number, patch: Partial<RowChoice>) =>
+    setChoices((prev) => ({ ...prev, [line]: { ...prev[line], ...patch } }));
+  const setBlock = (rows: ImportRow[], patch: Partial<RowChoice>) =>
+    setChoices((prev) => {
+      const next = { ...prev };
+      for (const r of rows) next[r.line] = { ...next[r.line], ...patch };
+      return next;
+    });
 
   /** Ask Claude about the rows nothing matched; its verdicts only pre-set the choices. */
   const askClaude = async () => {
@@ -131,15 +170,16 @@ export function Import({ route }: { route: Route }) {
         statementTo: preview.statementTo ?? null,
       });
       setCheck(res);
-      const next = { ...choices };
-      for (const sug of res.suggestions) {
-        const c = next[sug.line];
-        if (!c) continue;
-        if (sug.verdict === 'logged') next[sug.line] = { ...c, include: false };
-        else if (sug.verdict === 'suspicious') next[sug.line] = { ...c, include: false };
-        else if (!c.category && sug.categoryLabel) next[sug.line] = { ...c, category: sug.categoryLabel };
-      }
-      setChoices(next);
+      setChoices((prev) => {
+        const next = { ...prev };
+        for (const sug of res.suggestions) {
+          const c = next[sug.line];
+          if (!c) continue;
+          if (sug.verdict === 'logged' || sug.verdict === 'suspicious') next[sug.line] = { ...c, include: false };
+          else if (!c.category && sug.categoryLabel) next[sug.line] = { ...c, category: sug.categoryLabel };
+        }
+        return next;
+      });
     } catch (e) {
       fail(e, 'The Claude check failed');
     } finally {
@@ -162,22 +202,24 @@ export function Import({ route }: { route: Route }) {
     }
   };
 
+  const plan = useMemo(
+    () => (preview ? planCommit(preview, choices, { expense: defExp, income: defInc }) : null),
+    [preview, choices, defExp, defInc],
+  );
+
   const commit = async () => {
-    if (!token || !preview) return;
-    const rows = preview.rows
-      .filter((r) => choices[r.line]?.include)
-      .map((r) => ({ line: r.line, date: r.date, description: maskIbansIn(r.description), amount: r.amount, kind: r.kind, categoryLabel: choices[r.line]?.category || null }));
-    if (!rows.length) return;
+    if (!token || !preview || !plan || (!plan.book && !plan.fix) || plan.missingCategory) return;
     setBusy(true); setError(null);
     try {
-      const res = await api.importCommit(token, { accountId: preview.accountId, rows, defaultExpenseCategory: defExp || null, defaultIncomeCategory: defInc || null });
-      setDone({ booked: res.booked, skipped: res.skipped.map((s) => `line ${s.line}: ${s.reason}`) });
+      const res = await api.importCommit(token, plan.input);
+      setDone({ booked: res.booked, fixed: plan.fix, skipped: res.skipped ?? [] });
       toast(`Imported ${res.booked} entries`);
       await refresh(['core', 'budgets', 'insights', 'planned']);
       const fresh = (await api.accounts(token)).find((a) => a.id === preview.accountId);
       setOffer(fresh ? reconcileOffer(preview, fresh.currentBalance) : null);
       setDoneTo(preview.statementTo ?? null);
-      setPreview(null); setFile(null); setPaste(''); setCheck(null);
+      setPreview(null); setFile(null); setPaste(''); setCheck(null); setBankToday('');
+      window.scrollTo({ top: 0 });
     } catch (e) {
       fail(e, 'Import failed');
     } finally {
@@ -201,46 +243,47 @@ export function Import({ route }: { route: Route }) {
   };
 
   const split = useMemo(() => splitImportWarnings(preview?.warnings), [preview]);
-  const selected = preview ? preview.rows.filter((r) => choices[r.line]?.include) : [];
-  const missing = selected.filter((r) => !choices[r.line]?.category && !(r.kind === 'INCOME' ? defInc : defExp)).length;
   const verdicts = useMemo(() => new Map((check?.suggestions ?? []).map((v) => [v.line, v])), [check]);
   const openRows = preview ? rowsForCheck(preview.rows).length : 0;
   const txById = useMemo(() => new Map(transactions.map((t) => [t.id, t])), [transactions]);
+  const sections = useMemo(() => (preview ? importSections(preview.rows, choices) : []), [preview, choices]);
+  const bal = useMemo(() => (preview ? balanceCheck(preview) : null), [preview]);
+  const unread = preview?.unread ?? [];
+  const cur = preview?.current ?? null;
+  const missingKinds = useMemo(() => {
+    if (!preview) return { expense: false, income: false };
+    const out = { expense: false, income: false };
+    for (const r of preview.rows) {
+      const c = choices[r.line];
+      if (!c?.include || c.category || effectiveStatus(r, c) !== 'new') continue;
+      if (isIncoming(r)) out.income = true;
+      else out.expense = true;
+    }
+    return out;
+  }, [preview, choices]);
 
   return (
     <>
       <PageHead title="Import statement" sub={<><a className="link" href={href('activity')}>Activity</a> · PDF (PostFinance), camt.053 XML or CSV, up to 10 MB</>} />
 
-      <Section span="" title="1 · Pick a file">
-        <div className="row wrap" style={{ gap: 12, alignItems: 'flex-end' }}>
-          <Field label="Into account" style={{ minWidth: 200 }}><AccountSelect accounts={accounts} value={accountId} onChange={(v) => { setAccountId(v); setPreview(null); }} /></Field>
-          <Field label="Statement file" grow>
-            <input className="input" type="file" accept=".pdf,.xml,.csv,.txt,application/pdf,application/xml,text/xml,text/csv,text/plain" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
-          </Field>
-          <button className="btn primary" onClick={run} disabled={busy || importBlocked || !accountId || (!file && !paste.trim())}>{busy && !preview ? 'Reading…' : 'Preview'}</button>
-        </div>
-        {file ? <p className="small muted" style={{ marginTop: 8 }}><Tag>{file.kind.toUpperCase()}</Tag> {file.name} · {kb(file.size)}{account ? ` → ${account.accountName}` : ''}</p> : null}
-        <button className="link small" style={{ marginTop: 10 }} onClick={() => setShowPaste((s) => !s)}>{showPaste ? 'Hide' : '…or paste CSV text'}</button>
-        {showPaste ? (
-          <textarea className="input" style={{ marginTop: 8 }} value={paste} onChange={(e) => { setPaste(e.target.value); setFile(null); }} placeholder="Datum;Avisierungstext;Gutschrift in CHF;Lastschrift in CHF;…" />
-        ) : null}
-        <p className="tiny faint" style={{ marginTop: 10 }}>Nothing is booked until you confirm. A row counts as already logged when an entry with the same amount sits within 3 days of it, or when it is two or three entries added up (a top-up and its fee). IBANs in booking texts are masked.</p>
-        {importBlocked ? <PlanNotice limit="statement_import" force={limitHit} /> : null}
-        <ErrorLine>{error}</ErrorLine>
-      </Section>
-
       {done ? (
         <section className="panel fade-in">
           <header className="panel-head"><h2>Imported</h2><Tag tone="pos">{done.booked} booked</Tag></header>
-          {done.skipped.length ? <p className="small muted">Skipped {done.skipped.length}: {done.skipped.slice(0, 4).join(' · ')}</p> : null}
+          {done.fixed ? <p className="small">{done.fixed} logged amount{done.fixed > 1 ? 's' : ''} set to the bank amount.</p> : null}
+          {done.skipped.length ? (
+            <div className="small" style={{ marginTop: 6 }}>
+              <div className="muted">Skipped {done.skipped.length}:</div>
+              <ul className="notes small muted" style={{ marginTop: 4 }}>{done.skipped.map((s) => <li key={s.line}>line {s.line}: {s.reason}</li>)}</ul>
+            </div>
+          ) : null}
           {offer && account ? (
             <div className={`offer ${offer.matches ? '' : 'warn'}`}>
               {offer.matches ? (
                 <>
                   <div>The statement closes at <strong className="num money">{formatAmount(offer.statementBalance)}</strong> {account.currency}, the same as {account.accountName} in Sumry.</div>
-                  <div className="row" style={{ gap: 8, marginTop: 10 }}>
-                    <button className="btn primary sm" onClick={reconcile} disabled={busy}>Mark {account.accountName} as checked</button>
-                    <button className="btn ghost sm" onClick={() => setOffer(null)}>Not now</button>
+                  <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
+                    <button className="btn primary" onClick={reconcile} disabled={busy}>Mark {account.accountName} as checked</button>
+                    <button className="btn ghost" onClick={() => setOffer(null)}>Not now</button>
                   </div>
                 </>
               ) : (
@@ -251,9 +294,9 @@ export function Import({ route }: { route: Route }) {
                   </div>
                   <p className="tiny faint" style={{ marginTop: 4 }}>Reconciling books the difference as an adjustment so the balance matches the bank.</p>
                   <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
-                    <button className="btn primary sm" onClick={reconcile} disabled={busy}>Reconcile to {formatAmount(offer.statementBalance)}</button>
-                    <a className="btn sm" href={href('account', { id: accountId })}>Look at the account first</a>
-                    <button className="btn ghost sm" onClick={() => setOffer(null)}>Not now</button>
+                    <button className="btn primary" onClick={reconcile} disabled={busy}>Reconcile to {formatAmount(offer.statementBalance)}</button>
+                    <a className="btn" href={href('account', { id: accountId })}>Look at the account first</a>
+                    <button className="btn ghost" onClick={() => setOffer(null)}>Not now</button>
                   </div>
                 </>
               )}
@@ -262,44 +305,104 @@ export function Import({ route }: { route: Route }) {
           {!offer && doneTo && account ? (
             <p className="small muted" style={{ marginTop: 8 }}>This statement ends on {formatShortDate(doneTo)}, so Sumry's balance today can't be compared with its closing balance. To check {account.accountName}, compare with your banking app today.</p>
           ) : null}
-          <div className="row" style={{ gap: 8, marginTop: 12 }}>
-            <a className="btn sm" href={href('activity', { account: accountId })}>See the entries</a>
+          <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
+            <a className="btn" href={href('activity', { account: accountId })}>See the entries</a>
+            <button className="btn ghost" onClick={() => { setDone(null); setOffer(null); }}>Import another</button>
           </div>
         </section>
       ) : null}
 
-      {preview ? (
-        <Section span="" title="2 · Check and book" action={preview.rows.length ? (
-          <button className="btn primary sm" onClick={commit} disabled={busy || !selected.length || missing > 0}>{busy ? 'Booking…' : `Book ${selected.length}`}</button>
-        ) : null}>
-          <div className="import-summary">
-            <div><span className="caption">Format</span><span>{preview.format}</span></div>
-            {preview.statementFrom || preview.statementTo ? <div><span className="caption">Period</span><span>{preview.statementFrom ? formatShortDate(preview.statementFrom) : '…'} – {preview.statementTo ? formatShortDate(preview.statementTo) : '…'}</span></div> : null}
-            {preview.statementOpeningBalance != null ? <div><span className="caption">Opening</span><span className="num money">{formatAmount(preview.statementOpeningBalance)}</span></div> : null}
-            {preview.statementClosingBalance != null ? <div><span className="caption">Closing</span><span className="num money">{formatAmount(preview.statementClosingBalance)}</span></div> : null}
-            <div><span className="caption">New</span><span className="num">{preview.newCount}</span></div>
-            <div><span className="caption">Already logged</span><span className="num faint">{preview.duplicateCount}</span></div>
-            {preview.balanceOk != null ? (
-              <div title={preview.computedClosingBalance != null ? `opening + rows = ${formatAmount(preview.computedClosingBalance)}` : undefined}>
-                <span className="caption">Rows add up</span>
-                <span className={preview.balanceOk ? 'pos' : 'neg'}>{preview.balanceOk ? '✓ every booking read' : `✗ off by ${formatSigned((preview.statementClosingBalance ?? 0) - (preview.computedClosingBalance ?? 0))}`}</span>
-              </div>
-            ) : null}
-            <div><span className="caption">No category</span><span className={`num ${preview.uncategorisedCount ? 'accent' : ''}`}>{preview.uncategorisedCount}</span></div>
+      {!preview && !done ? (
+        <Section span="" title="Statement">
+          <div className="imp-upload">
+            <Field label="Into account"><AccountSelect accounts={accounts} value={accountId} onChange={(v) => { setAccountId(v); setPreview(null); }} /></Field>
+            <label className={`file-pick ${file ? 'has' : ''}`}>
+              <input type="file" accept=".pdf,.xml,.csv,.txt,application/pdf,application/xml,text/xml,text/csv,text/plain" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+              {file ? (
+                <span className="row" style={{ gap: 8, minWidth: 0 }}><Tag>{file.kind.toUpperCase()}</Tag><span className="truncate">{file.name}</span><span className="faint small" style={{ flex: '0 0 auto' }}>{kb(file.size)}</span></span>
+              ) : (
+                <span><strong>Choose a statement</strong><span className="small faint" style={{ display: 'block' }}>PDF, camt.053 XML or CSV</span></span>
+              )}
+            </label>
+            <Field label={`Bank balance today · optional${account ? ` · ${account.currency}` : ''}`}>
+              <input className="input lg num" inputMode="decimal" placeholder="e.g. 1'234.50" value={bankToday} onChange={(e) => setBankToday(e.target.value)} />
+            </Field>
+            <p className="tiny faint" style={{ marginTop: -4 }}>From your banking app. Sumry then shows what is still unlogged after the statement ends.</p>
+            <button className="btn primary lg" onClick={run} disabled={busy || importBlocked || !accountId || (!file && !paste.trim()) || (bankToday.trim() !== '' && !Number.isFinite(bankValue))}>{busy ? 'Reading…' : 'Read statement'}</button>
+          </div>
+          <button className="link small" style={{ marginTop: 12 }} onClick={() => setShowPaste((s) => !s)}>{showPaste ? 'Hide' : '…or paste CSV text'}</button>
+          {showPaste ? (
+            <textarea className="input" style={{ marginTop: 8 }} value={paste} onChange={(e) => { setPaste(e.target.value); setFile(null); }} placeholder="Datum;Avisierungstext;Gutschrift in CHF;Lastschrift in CHF;…" />
+          ) : null}
+          <p className="tiny faint" style={{ marginTop: 10 }}>Nothing is booked until you confirm. IBANs in booking texts are masked.</p>
+          {importBlocked ? <PlanNotice limit="statement_import" force={limitHit} /> : null}
+          <ErrorLine>{error}</ErrorLine>
+        </Section>
+      ) : null}
+
+      {preview && plan ? (
+        <div className="imp-review">
+          <div className="row-between wrap" style={{ gap: 8 }}>
+            <span className="small muted">
+              {account?.accountName ?? 'Account'}
+              {preview.statementFrom || preview.statementTo ? <> · {preview.statementFrom ? formatShortDate(preview.statementFrom) : '…'} – {preview.statementTo ? formatShortDate(preview.statementTo) : '…'}</> : null}
+              {' · '}{preview.rows.length} rows
+            </span>
+            <button className="btn sm ghost" onClick={() => { setPreview(null); setChoices({}); }} disabled={busy}>← Other file</button>
           </div>
 
+          {bal ? (
+            <section className={`check-card ${bal.ok ? 'ok' : 'off'}`}>
+              <div className="check-title">{bal.ok ? '✓ Balance check OK' : `Off by ${CURRENCY} ${formatAmount(bal.diff)}`}</div>
+              <div className="check-math small num money">
+                <span>{formatAmount(bal.opening)}</span><span className="faint"> opening</span>
+                <span> + {formatAmount(bal.credits)}</span><span className="faint"> in</span>
+                <span> − {formatAmount(bal.debits)}</span><span className="faint"> out</span>
+                <span> = {formatAmount(bal.computed)}</span>
+                <span className="faint"> · statement {formatAmount(bal.closing)}</span>
+              </div>
+              {!bal.ok ? <p className="small" style={{ marginTop: 6 }}>{unread.length ? `${unread.length} row${unread.length > 1 ? 's' : ''} below could not be read — that is the usual cause.` : 'Usually a booking Sumry could not read. Compare the statement with the rows below.'}</p> : null}
+            </section>
+          ) : null}
+
+          {cur ? (
+            <section className="panel cur-card">
+              <div className="cur-grid small">
+                <div><span className="caption">Bank today</span><span className="num money">{formatAmount(cur.bankBalance)}</span></div>
+                <div><span className="caption">Sumry</span><span className="num money">{formatAmount(cur.sumryBalance)}</span></div>
+                <div><span className="caption">Gap</span><span className="num money">{formatSigned(cur.gap)}</span></div>
+                <div><span className="caption">New rows explain</span><span className="num money">{formatSigned(cur.newRowsNet)}</span></div>
+              </div>
+              <div className={`cur-left ${Math.abs(cur.unexplained) < 0.005 ? 'pos' : ''}`}>
+                {Math.abs(cur.unexplained) < 0.005
+                  ? '✓ Nothing unlogged after this statement'
+                  : <>Still unlogged: <strong className="num money">{formatSigned(cur.unexplained)}</strong> <span className="small faint">after {preview.statementTo ? formatShortDate(preview.statementTo) : 'the statement'}</span></>}
+              </div>
+            </section>
+          ) : null}
+
+          {unread.length || split.diagnostics.length ? (
+            <Section span="" title={`Couldn't read${unread.length ? ` · ${unread.length}` : ''}`} className="imp-unread">
+              {unread.map((u, i) => (
+                <div key={`${u.line}-${i}`} className="unread-row">
+                  <div className="row-between small"><strong>Line {u.line}</strong><span className="neg small">{u.reason}</span></div>
+                  <pre className="mono">{u.text}</pre>
+                </div>
+              ))}
+              {unread.length ? <p className="tiny faint">Add these by hand if they are real bookings. Text is redacted.</p> : null}
+              {split.diagnostics.map((d, i) => <DiagnosticsBlock key={i} text={d} />)}
+            </Section>
+          ) : null}
+
           {split.notes.length ? <ul className="notes small muted">{split.notes.slice(0, 8).map((n, i) => <li key={i}>{n}</li>)}</ul> : null}
-          {split.diagnostics.map((d, i) => <DiagnosticsBlock key={i} text={d} />)}
 
           {preview.aiCheckAvailable && aiAllowed(profile) && openRows > 0 ? (
             <div className="ai-check">
-              <div className="row-between wrap" style={{ gap: 10 }}>
-                <div className="small">
-                  {check ? <span>{check.summary || 'Claude checked the open rows.'}</span>
-                    : <span><strong>{openRows}</strong> rows matched nothing. Claude can compare them with your entries around this period: different wording, a few days off, foreign currency, split payments.</span>}
-                </div>
-                <button className="btn sm" onClick={askClaude} disabled={checking || busy}>{checking ? 'Claude is checking…' : check ? 'Check again' : 'Check with Claude'}</button>
+              <div className="small">
+                {check ? <span>{check.summary || 'Claude checked the open rows.'}</span>
+                  : <span><strong>{openRows}</strong> rows matched nothing. Claude can compare them with your entries around this period: different wording, a few days off, foreign currency, split payments.</span>}
               </div>
+              <button className="btn" style={{ marginTop: 10 }} onClick={askClaude} disabled={checking || busy}>{checking ? 'Claude is checking…' : check ? 'Check again' : 'Check with Claude'}</button>
               {!check ? <p className="tiny faint" style={{ marginTop: 6 }}>Sends the open rows (IBANs masked) and your entries on this account from that period to Claude. Nothing is booked or changed without you.</p> : null}
               {check?.adjustments.filter((a) => !removed.has(a.id)).map((a) => {
                 const t = txById.get(a.id);
@@ -310,7 +413,7 @@ export function Import({ route }: { route: Route }) {
                       {t ? <>{t.description || 'Balance adjustment'} · {formatShortDate(t.date)} · <span className="num money">{formatSigned(t.kind === 'INCOME' ? t.amount : -t.amount)}</span></> : 'an adjustment'}
                     </div>
                     <div className="tiny faint" style={{ marginTop: 2 }}>{a.note}</div>
-                    <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                    <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
                       <button className="btn sm danger" onClick={() => removeAdjustment(a.id)} disabled={busy}>Remove adjustment</button>
                       <span className="tiny faint">Only if you book the rows it covered.</span>
                     </div>
@@ -322,52 +425,261 @@ export function Import({ route }: { route: Route }) {
 
           {preview.rows.length ? (
             <>
-              <div className="row wrap" style={{ gap: 10, margin: '12px 0' }}>
-                <Field label="Default for uncategorised spending" style={{ minWidth: 220 }}><CategorySelect categories={categories} type="EXPENSE" value={defExp} onChange={setDefExp} allowEmpty="— none —" /></Field>
-                <Field label="Default for uncategorised income" style={{ minWidth: 220 }}><CategorySelect categories={categories} type="INCOME" value={defInc} onChange={setDefInc} allowEmpty="— none —" /></Field>
-                {missing > 0 ? <span className="small neg" style={{ alignSelf: 'end' }}>{missing} selected rows still need a category</span> : null}
+              <div className="imp-chips" role="group" aria-label="Show">
+                <button className="chip big" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All {preview.rows.length}</button>
+                {sections.map((s) => (
+                  <button key={s.status} className="chip big" aria-pressed={filter === s.status} onClick={() => { setFilter(s.status); setCollapsed((c) => ({ ...c, [s.status]: false })); }}>
+                    <i className={`sdot ${STATUS[s.status].tone}`} />{STATUS[s.status].chip} {s.rows.length}
+                  </button>
+                ))}
               </div>
-              <div className="improws">
-                <div className="improw head caption"><span /><span>Date</span><span>Text</span><span className="right">Amount</span><span>Category</span></div>
-                {preview.rows.map((r) => {
-                  const c = choices[r.line] ?? { include: false, category: '' };
-                  const uncat = c.include && !c.category;
-                  return (
-                    <div key={r.line} className={`improw ${r.duplicate ? 'dupe' : ''} ${uncat ? 'uncat' : ''} ${c.include ? '' : 'off'}`}>
-                      <input type="checkbox" checked={c.include} aria-label="Include" onChange={(e) => setChoices({ ...choices, [r.line]: { ...c, include: e.target.checked } })} />
-                      <span className="faint small nowrap" title={r.bookingDate ? `booked ${formatShortDate(r.bookingDate)}` : undefined}>{formatShortDate(r.date)}</span>
-                      <span className="imptext">
-                        <span className="truncate">{maskIbansIn(r.description)}</span>
-                        <span className="row" style={{ gap: 4 }}>
-                          {r.duplicate ? <Tag>{r.matchKind === 'split' ? 'split' : 'logged'}</Tag> : null}
-                          {r.duplicate && r.matchNote ? <span className="tiny faint truncate">= {r.matchNote}</span> : null}
-                          {verdicts.get(r.line)?.verdict === 'logged' ? <Tag tone="accent">Claude: logged</Tag> : null}
-                          {verdicts.get(r.line)?.verdict === 'suspicious' ? <Tag tone="neg">Claude: check</Tag> : null}
-                          {verdicts.get(r.line)?.verdict === 'new' ? <Tag tone="pos">Claude: new</Tag> : null}
-                          {verdicts.get(r.line) && verdicts.get(r.line)!.verdict !== 'new' ? <span className="tiny faint truncate">{verdicts.get(r.line)!.reason}</span> : null}
-                          {r.categoryLabel && !r.duplicate ? <Tag tone="pos">rule</Tag> : null}
-                          {r.currencyMismatch ? <Tag tone="neg">{r.currency}</Tag> : null}
-                        </span>
-                      </span>
-                      <span className={`right amount money ${r.kind === 'INCOME' ? 'pos' : ''}`}>{r.kind === 'INCOME' ? '+' : '−'}{formatAmount(r.amount)}</span>
-                      <span className="impcat">
-                        <CategorySelect categories={categories} type={r.kind === 'INCOME' ? 'INCOME' : 'EXPENSE'} value={c.category} onChange={(v) => setChoices({ ...choices, [r.line]: { ...c, category: v } })} allowEmpty={r.kind === 'INCOME' && defInc ? `default (${defInc})` : r.kind === 'EXPENSE' && defExp ? `default (${defExp})` : '— pick —'} />
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="row-between" style={{ marginTop: 12 }}>
-                <span className="small muted">{selected.length} of {preview.rows.length} selected</span>
-                <button className="btn primary" onClick={commit} disabled={busy || !selected.length || missing > 0}>{busy ? 'Booking…' : `Book ${selected.length} entries`}</button>
+
+              {sections.filter((s) => s.rows.length && (filter === 'all' || filter === s.status)).map((s) => {
+                const isOpen = !collapsed[s.status] || filter === s.status;
+                const selected = s.status === 'new' ? s.rows.filter((r) => choices[r.line]?.include).length : 0;
+                return (
+                  <section key={s.status} className={`imp-section ${STATUS[s.status].tone}`}>
+                    <button className="imp-section-head" aria-expanded={isOpen} onClick={() => setCollapsed((c) => ({ ...c, [s.status]: isOpen }))}>
+                      <i className={`sdot ${STATUS[s.status].tone}`} />
+                      <span className="grow">{STATUS[s.status].title}</span>
+                      <span className="small faint">{s.status === 'new' ? `${selected} of ${s.rows.length} selected` : s.rows.length}</span>
+                      <span className="faint" aria-hidden>{isOpen ? '−' : '+'}</span>
+                    </button>
+                    {isOpen ? (
+                      <div className="imp-blocks">
+                        {s.blocks.map((b) => (
+                          <Block
+                            key={b.key}
+                            block={b}
+                            status={s.status}
+                            choices={choices}
+                            categories={categories}
+                            verdicts={verdicts}
+                            defaults={{ expense: defExp, income: defInc }}
+                            setChoice={setChoice}
+                            setBlock={setBlock}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                  </section>
+                );
+              })}
+
+              {missingKinds.expense || missingKinds.income || defExp || defInc ? (
+                <div className="field-row">
+                  {missingKinds.expense || defExp ? <Field label="Uncategorised spending goes to"><CategorySelect categories={categories} type="EXPENSE" value={defExp} onChange={setDefExp} allowEmpty="— pick —" /></Field> : null}
+                  {missingKinds.income || defInc ? <Field label="Uncategorised income goes to"><CategorySelect categories={categories} type="INCOME" value={defInc} onChange={setDefInc} allowEmpty="— pick —" /></Field> : null}
+                </div>
+              ) : null}
+
+              <ErrorLine>{error}</ErrorLine>
+
+              <div className="imp-bar">
+                <div className="small imp-bar-text">
+                  <strong>{plan.book}</strong> to book
+                  {plan.pending ? <span className="warn-text"> · {plan.pending} to confirm</span> : null}
+                  {plan.missingCategory ? <span className="neg"> · {plan.missingCategory} need a category</span> : null}
+                </div>
+                <button className="btn primary lg" onClick={commit} disabled={busy || (!plan.book && !plan.fix) || plan.missingCategory > 0}>
+                  {busy ? 'Booking…' : plan.book ? `Book ${plan.book} row${plan.book === 1 ? '' : 's'}${plan.fix ? ` + fix ${plan.fix} amount${plan.fix === 1 ? '' : 's'}` : ''}` : plan.fix ? `Fix ${plan.fix} amount${plan.fix === 1 ? '' : 's'}` : 'Nothing to book'}
+                </button>
               </div>
             </>
           ) : (
-            <p className="small muted" style={{ marginTop: 12 }}>No bookings were found in this file.{split.diagnostics.length ? ' The block above shows what the parser saw.' : ''}</p>
+            <p className="small muted">No bookings were found in this file.{split.diagnostics.length ? ' The block above shows what the parser saw.' : ''}</p>
           )}
-        </Section>
+        </div>
       ) : null}
     </>
+  );
+}
+
+type BlockProps = {
+  block: RowBlock;
+  status: ImportStatus;
+  choices: Record<number, RowChoice>;
+  categories: Category[];
+  verdicts: Map<number, ImportCheckSuggestion>;
+  defaults: { expense: string; income: string };
+  setChoice: (line: number, patch: Partial<RowChoice>) => void;
+  setBlock: (rows: ImportRow[], patch: Partial<RowChoice>) => void;
+};
+
+/** One row, or the rows of one group under the reason they belong together. */
+function Block({ block, status, choices, categories, verdicts, defaults, setChoice, setBlock }: BlockProps) {
+  const grouped = block.rows.length > 1;
+  const inner = block.rows.map((r) =>
+    status === 'new' ? (
+      <NewRow key={r.line} r={r} c={choices[r.line]} categories={categories} verdict={verdicts.get(r.line)} defaults={defaults} setChoice={setChoice} />
+    ) : (
+      <MatchRow key={r.line} r={r} status={status} compact={grouped} />
+    ),
+  );
+  const actions = status === 'new' ? null : <MatchActions rows={block.rows} status={status} choice={choices[block.rows[0].line]} setBlock={setBlock} />;
+  if (!grouped) {
+    return (
+      <div className={`imp-card ${status} ${status === 'new' && !choices[block.rows[0].line]?.include ? 'off' : ''}`}>
+        {inner}
+        {status === 'probable' ? <MatchInfo r={block.rows[0]} /> : null}
+        {actions}
+      </div>
+    );
+  }
+  return (
+    <div className={`imp-card imp-group ${status}`}>
+      {block.reason ? <div className="imp-group-head small"><span className="caption">together</span> {block.reason}</div> : null}
+      <div className="imp-group-rows">{inner}</div>
+      {status === 'probable' ? <MatchInfo r={block.rows[0]} group /> : null}
+      {actions}
+    </div>
+  );
+}
+
+function Amount({ r }: { r: ImportRow }) {
+  const inc = isIncoming(r);
+  return <span className={`imp-amt amount money ${inc ? 'pos' : ''}`}>{inc ? '+' : '−'}{formatAmount(r.amount)}</span>;
+}
+
+/** A row the user books: text, category, paid for someone, repayment chip. */
+function NewRow({ r, c, categories, verdict, defaults, setChoice }: {
+  r: ImportRow; c: RowChoice | undefined; categories: Category[]; verdict?: ImportCheckSuggestion; defaults: { expense: string; income: string };
+  setChoice: (line: number, patch: Partial<RowChoice>) => void;
+}) {
+  if (!c) return null;
+  const inc = isIncoming(r);
+  const fx = fxNote(r);
+  const fallback = inc ? defaults.income : defaults.expense;
+  const uncat = c.include && !c.category && !fallback;
+  const repayValue = c.repay?.amount ?? 0;
+  return (
+    <div className="imp-row">
+      <div className="imp-top">
+        <label className="imp-check" aria-label="Book this row">
+          <input type="checkbox" checked={c.include} onChange={(e) => setChoice(r.line, { include: e.target.checked })} />
+        </label>
+        <div className="imp-main">
+          <div className="imp-meta tiny faint">
+            <span title={r.bookingDate ? `booked ${formatShortDate(r.bookingDate)}` : undefined}>{formatShortDate(r.date)}</span>
+            {r.merchant ? <span className="truncate"> · {r.merchant}</span> : null}
+            {r.currencyMismatch ? <> <Tag tone="neg">{r.currency}</Tag></> : null}
+            {verdict?.verdict === 'logged' ? <> <Tag tone="accent">Claude: logged</Tag></> : null}
+            {verdict?.verdict === 'suspicious' ? <> <Tag tone="neg">Claude: check</Tag></> : null}
+            {verdict?.verdict === 'new' ? <> <Tag tone="pos">Claude: new</Tag></> : null}
+          </div>
+          <input
+            className="imp-desc"
+            value={c.description}
+            onChange={(e) => setChoice(r.line, { description: e.target.value })}
+            aria-label="Description"
+            disabled={!c.include}
+          />
+          {fx ? <div className="tiny muted">{fx}</div> : null}
+          {verdict && verdict.verdict !== 'new' ? <div className="tiny faint">{verdict.reason}</div> : null}
+        </div>
+        <Amount r={r} />
+      </div>
+      {c.include ? (
+        <div className="imp-body">
+          <div className={uncat ? 'imp-cat uncat' : 'imp-cat'}>
+            <CategorySelect
+              categories={categories}
+              type={inc ? 'INCOME' : 'EXPENSE'}
+              value={c.category}
+              onChange={(v) => setChoice(r.line, { category: v })}
+              allowEmpty={fallback ? `default (${fallback})` : 'Category…'}
+            />
+          </div>
+          {r.kind === 'EXPENSE' ? (
+            <div className="imp-repay">
+              <Switch
+                checked={Boolean(c.repay)}
+                onChange={(on) => setChoice(r.line, { repay: on ? { person: r.repay?.person ?? '', amount: r.repay?.amount ?? r.amount } : null })}
+                label={<span>Paid for someone{r.repay && c.repay && c.repay.person === r.repay.person ? <span className="faint"> · rule</span> : null}</span>}
+              />
+              {c.repay ? (
+                <div className="imp-repay-fields">
+                  <PersonInput value={c.repay.person} onChange={(v) => setChoice(r.line, { repay: { ...c.repay!, person: v } })} id={`people-${r.line}`} />
+                  <div className="row" style={{ gap: 6 }}>
+                    <input
+                      className="input lg num"
+                      inputMode="decimal"
+                      aria-label="Amount paid back"
+                      value={Number.isFinite(repayValue) ? String(repayValue) : ''}
+                      onChange={(e) => { const v = parseNum(e.target.value); setChoice(r.line, { repay: { ...c.repay!, amount: Number.isFinite(v) ? v : 0 } }); }}
+                    />
+                    <button type="button" className="btn" onClick={() => setChoice(r.line, { repay: { ...c.repay!, amount: repayQuick(r.amount, 'half') } })}>Half</button>
+                    <button type="button" className="btn" onClick={() => setChoice(r.line, { repay: { ...c.repay!, amount: repayQuick(r.amount, 'all') } })}>All</button>
+                  </div>
+                  {repayValue > r.amount + 0.005 ? <span className="tiny neg">More than the row; {formatAmount(r.amount)} is booked.</span> : <span className="tiny faint">Your share: {formatAmount(Math.max(0, cents(r.amount - repayValue)))}</span>}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {inc && r.settle?.receivableIds?.length ? (
+            <button type="button" className="settle-chip" aria-pressed={c.settle} onClick={() => setChoice(r.line, { settle: !c.settle })}>
+              <span className="grow">{r.settle.label || `Repayment from ${r.settle.person}?`}</span>
+              <span className="settle-tick" aria-hidden>{c.settle ? '✓' : ''}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A row that matched something already in Sumry. */
+function MatchRow({ r, status, compact }: { r: ImportRow; status: ImportStatus; compact?: boolean }) {
+  const fx = fxNote(r);
+  return (
+    <div className={`imp-row match ${compact ? 'compact' : ''}`}>
+      <div className="imp-top">
+        <div className="imp-main">
+          <div className="imp-meta tiny faint">{formatShortDate(r.date)}{fx ? ` · ${fx}` : ''}</div>
+          <div className="truncate">{maskIbansIn(r.description)}</div>
+          {status === 'logged' && r.matchNote && !compact ? <div className="tiny faint truncate">= {r.matchNote}</div> : null}
+        </div>
+        <Amount r={r} />
+      </div>
+    </div>
+  );
+}
+
+function MatchInfo({ r, group }: { r: ImportRow; group?: boolean }) {
+  const parts: string[] = [];
+  if (r.reason && !group) parts.push(r.reason);
+  if (r.diff != null && Math.abs(r.diff) >= 0.005) parts.push(`bank ${formatSigned(r.diff)} vs logged`);
+  return (
+    <div className="small imp-why">
+      {r.matchNote && !group ? <div>Matches <strong>{r.matchNote}</strong></div> : null}
+      {parts.length ? <div className="muted">{parts.join(' · ')}</div> : null}
+    </div>
+  );
+}
+
+/** Confirm / Not this for probable rows, Book anyway for logged ones; a group moves as one. */
+function MatchActions({ rows, status, choice, setBlock }: { rows: ImportRow[]; status: ImportStatus; choice: RowChoice | undefined; setBlock: (rows: ImportRow[], patch: Partial<RowChoice>) => void }) {
+  const r = rows[0];
+  if (status === 'logged') {
+    return (
+      <div className="imp-actions quiet">
+        <button className="btn sm ghost" onClick={() => setBlock(rows, { verdict: 'rejected', include: true })}>Not logged · book it</button>
+      </div>
+    );
+  }
+  if (choice?.verdict === 'confirmed') {
+    return (
+      <div className="imp-actions">
+        <span className="small pos grow">✓ Confirmed{r.diff != null && Math.abs(r.diff) >= 0.005 && rows.length === 1 ? ` · logged amount becomes ${formatAmount(r.amount)}` : ''}</span>
+        <button className="btn sm ghost" onClick={() => setBlock(rows, { verdict: 'pending' })}>Undo</button>
+      </div>
+    );
+  }
+  return (
+    <div className="imp-actions">
+      <button className="btn primary" onClick={() => setBlock(rows, { verdict: 'confirmed' })}>Confirm</button>
+      <button className="btn" onClick={() => setBlock(rows, { verdict: 'rejected', include: true })}>Not this</button>
+    </div>
   );
 }
 
@@ -402,3 +714,4 @@ function DiagnosticsBlock({ text }: { text: string }) {
     </div>
   );
 }
+

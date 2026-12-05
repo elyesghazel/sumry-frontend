@@ -335,7 +335,12 @@ export type ImportPreviewInput = {
   csv?: string;
   fileBase64?: string;
   fileName?: string;
+  /** Today's balance in the bank app; the preview then says how much is still unlogged. */
+  currentBalance?: number | null;
 };
+
+/** green: already in Sumry · yellow: probably this entry, confirm · red: not in Sumry. */
+export type ImportStatus = 'logged' | 'probable' | 'new';
 
 export type ImportRow = {
   line: number;
@@ -357,6 +362,47 @@ export type ImportRow = {
   matchNote?: string | null;
   /** The bank's booking day when `date` is the earlier purchase day. */
   bookingDate?: string | null;
+  /** Missing on older servers: then `duplicate` decides (logged / new). */
+  status?: ImportStatus | null;
+  /** Why it is probable: "FX fee 0.05", "sum of 4 rows", "netted with line 212". */
+  reason?: string | null;
+  /** Rows sharing one match (a sum, a netted pair) share this id. */
+  group?: string | null;
+  /** Bank minus logged amount for a probable match, signed. */
+  diff?: number | null;
+  /** The foreign amount ("USD 21.62") or the CHF amount before the fee. */
+  original?: { amount: number; currency: string } | null;
+  /** Foreign-currency processing fee included in `amount`. */
+  fee?: number | null;
+  /** "PAYPAL *FACEBOOK"; also part of `description`. */
+  merchant?: string | null;
+  /** A repayment rule says someone pays (part of) this expense back. */
+  repay?: { person: string; amount: number; ruleId?: string | null } | null;
+  /** This incoming row looks like it repays these receivables. */
+  settle?: { receivableIds: string[]; person: string; total: number; label: string } | null;
+};
+
+export type ImportUnread = { line: number; reason: string; text: string };
+
+export type ImportBalance = {
+  opening: number;
+  credits: number;
+  debits: number;
+  computedClosing: number;
+  closing: number;
+  diff: number;
+  ok: boolean;
+};
+
+export type ImportCurrent = {
+  bankBalance: number;
+  sumryBalance: number;
+  /** bankBalance − sumryBalance. */
+  gap: number;
+  /** Net of the rows with status new. */
+  newRowsNet: number;
+  /** gap − newRowsNet: still unlogged after the statement ends. */
+  unexplained: number;
 };
 
 export type ImportPreview = {
@@ -380,6 +426,12 @@ export type ImportPreview = {
   balanceOk?: boolean | null;
   /** The server can ask Claude about unmatched rows (POST /api/import/check). */
   aiCheckAvailable?: boolean;
+  /** Lines that looked like bookings but could not be read (redacted text). */
+  unread?: ImportUnread[];
+  balance?: ImportBalance | null;
+  /** Only when `currentBalance` was sent. */
+  current?: ImportCurrent | null;
+  counts?: { logged: number; probable: number; new: number; unread: number };
 };
 
 export type ImportCheckInput = {
@@ -405,11 +457,28 @@ export type ImportCheck = {
   summary: string;
 };
 
+export type ImportCommitRow = {
+  line: number;
+  date: string;
+  description: string | null;
+  amount: number;
+  kind: TransactionKind;
+  categoryLabel: string | null;
+  /** Creates a receivable on the booked expense. */
+  repay?: { person: string; amount: number };
+  /** Settles these receivables with the booked incoming entry. */
+  settle?: { receivableIds: string[] };
+  /** e.g. "USD 21.62 + fee 0.28". */
+  note?: string;
+};
+
 export type ImportCommitInput = {
   accountId: string;
-  rows: { line: number; date: string; description: string | null; amount: number; kind: TransactionKind; categoryLabel: string | null }[];
+  rows: ImportCommitRow[];
   defaultExpenseCategory?: string | null;
   defaultIncomeCategory?: string | null;
+  /** Confirmed probable matches: set the logged entry to the bank amount. */
+  adjust?: { entryId: string; amount: number }[];
 };
 
 export type ImportCommit = {

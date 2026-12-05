@@ -1,4 +1,6 @@
-import type { ImportFormat, ImportPreview } from './types';
+import type { ImportCommitInput, ImportCommitRow, ImportFormat, ImportPreview, ImportRow, ImportStatus } from './types';
+import { formatAmount } from './format';
+import { maskIbansIn } from './iban';
 
 /**
  * Statement import helpers shared by both apps: which kind of file was picked, how the
@@ -86,4 +88,213 @@ export function rowsForCheck(rows: ImportPreview['rows'], skip: Set<number> = ne
   return rows
     .filter((r) => !r.duplicate && !skip.has(r.line))
     .map((r) => ({ line: r.line, date: r.date, bookingDate: r.bookingDate ?? null, description: r.description, amount: r.amount, kind: r.kind }));
+}
+
+// ------------------------------------------------------------------ review (import v2)
+
+/** A row's status; older servers only send `duplicate`. */
+export const rowStatus = (r: Pick<ImportRow, 'status' | 'duplicate'>): ImportStatus =>
+  r.status === 'logged' || r.status === 'probable' || r.status === 'new' ? r.status : r.duplicate ? 'logged' : 'new';
+
+/** Money comes in on this row. */
+export const isIncoming = (r: Pick<ImportRow, 'kind'>): boolean => r.kind === 'INCOME' || r.kind === 'TRANSFER_IN';
+
+/** "USD 21.62 + fee 0.28", "EUR 5.00", "fee 0.08"; null when the row has neither. */
+export function fxNote(r: Pick<ImportRow, 'original' | 'fee'>): string | null {
+  const parts: string[] = [];
+  if (r.original && Number.isFinite(r.original.amount)) parts.push(`${r.original.currency} ${formatAmount(r.original.amount)}`);
+  if (r.fee != null && Number.isFinite(r.fee) && Math.abs(r.fee) >= 0.005) parts.push(`fee ${formatAmount(r.fee)}`);
+  return parts.length ? parts.join(' + ') : null;
+}
+
+export type BalanceCheck = {
+  opening: number;
+  credits: number;
+  debits: number;
+  computed: number;
+  closing: number;
+  /** closing − computed; 0 when every booking was read. */
+  diff: number;
+  ok: boolean;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Opening + credits − debits against the statement's closing balance. Uses the server's
+ * `balance` block, or rebuilds it from the older fields and the rows. Null without balances.
+ */
+export function balanceCheck(p: ImportPreview): BalanceCheck | null {
+  const b = p.balance;
+  if (b && Number.isFinite(b.closing) && Number.isFinite(b.opening)) {
+    const computed = Number.isFinite(b.computedClosing) ? b.computedClosing : round2(b.opening + b.credits - b.debits);
+    const diff = Number.isFinite(b.diff) ? b.diff : round2(b.closing - computed);
+    return { opening: b.opening, credits: b.credits, debits: b.debits, computed, closing: b.closing, diff, ok: b.ok ?? Math.abs(diff) < 0.005 };
+  }
+  const opening = p.statementOpeningBalance;
+  const closing = p.statementClosingBalance;
+  if (opening == null || closing == null || !Number.isFinite(opening) || !Number.isFinite(closing)) return null;
+  let credits = 0;
+  let debits = 0;
+  for (const r of p.rows) {
+    if (isIncoming(r)) credits += r.amount;
+    else debits += r.amount;
+  }
+  credits = round2(credits);
+  debits = round2(debits);
+  const computed = p.computedClosingBalance != null && Number.isFinite(p.computedClosingBalance) ? p.computedClosingBalance : round2(opening + credits - debits);
+  const diff = round2(closing - computed);
+  return { opening, credits, debits, computed, closing, diff, ok: p.balanceOk ?? Math.abs(diff) < 0.005 };
+}
+
+/** What the user decided about one row on the review screen. */
+export type RowChoice = {
+  /** Book it (only rows that end up `new`). */
+  include: boolean;
+  category: string;
+  description: string;
+  /** Paid for someone: a receivable is created with the booking. */
+  repay: { person: string; amount: number } | null;
+  /** Incoming row: settle `row.settle.receivableIds` with it. */
+  settle: boolean;
+  /** For probable rows: not decided yet, it is that entry, or it is not (then it is new). */
+  verdict: 'pending' | 'confirmed' | 'rejected';
+};
+
+export function initialChoice(r: ImportRow): RowChoice {
+  const status = rowStatus(r);
+  return {
+    include: status === 'new',
+    category: r.categoryLabel ?? '',
+    description: maskIbansIn(r.description ?? ''),
+    repay: r.repay && r.repay.person && r.kind === 'EXPENSE' ? { person: r.repay.person, amount: r.repay.amount } : null,
+    settle: false,
+    verdict: 'pending',
+  };
+}
+
+export const initialChoices = (rows: ImportRow[]): Record<number, RowChoice> =>
+  Object.fromEntries(rows.map((r) => [r.line, initialChoice(r)]));
+
+/** Where the row sits now: a probable row the user rejected is new, a logged one they reopened too. */
+export function effectiveStatus(r: ImportRow, c?: RowChoice): ImportStatus {
+  const s = rowStatus(r);
+  if (c?.verdict === 'rejected') return 'new';
+  return s;
+}
+
+export type RowBlock = {
+  /** The group id, or `line:<n>` for a row on its own. */
+  key: string;
+  rows: ImportRow[];
+  /** For a group: what the rows add up to and what they matched. */
+  reason: string | null;
+};
+
+export type ImportSection = { status: ImportStatus; rows: ImportRow[]; blocks: RowBlock[] };
+
+/** Rows by status (new, probable, logged), rows of one group kept together in statement order. */
+export function importSections(rows: ImportRow[], choices: Record<number, RowChoice>): ImportSection[] {
+  const order: ImportStatus[] = ['new', 'probable', 'logged'];
+  return order.map((status) => {
+    const list = rows.filter((r) => effectiveStatus(r, choices[r.line]) === status);
+    const blocks: RowBlock[] = [];
+    const byGroup = new Map<string, RowBlock>();
+    for (const r of list) {
+      if (r.group) {
+        const b = byGroup.get(r.group);
+        if (b) { b.rows.push(r); continue; }
+        const nb: RowBlock = { key: r.group, rows: [r], reason: null };
+        byGroup.set(r.group, nb);
+        blocks.push(nb);
+      } else blocks.push({ key: `line:${r.line}`, rows: [r], reason: null });
+    }
+    for (const b of blocks) if (b.rows.length > 1 || b.key === b.rows[0].group) b.reason = groupReason(b.rows);
+    return { status, rows: list, blocks };
+  });
+}
+
+/** "4 rows · 12.54 = ADs · 3 Nov" from the rows' reason and match note. */
+export function groupReason(rows: ImportRow[]): string | null {
+  const reason = rows.map((r) => r.reason).find(Boolean) ?? null;
+  const note = rows.map((r) => r.matchNote).find(Boolean) ?? null;
+  const sum = rows.reduce((s, r) => s + (isIncoming(r) ? r.amount : -r.amount), 0);
+  const head = rows.length > 1 ? `${rows.length} rows · ${formatAmount(sum)}` : null;
+  let out = head ?? '';
+  if (note) out = out ? `${out} = ${note}` : `= ${note}`;
+  if (reason && reason !== note) out = out ? `${out} · ${reason}` : reason;
+  return out || null;
+}
+
+/** The logged entry a probable row matched (to fix its amount). Null for sums of several. */
+export function matchedEntryId(r: ImportRow): string | null {
+  const ids = r.matchIds ?? [];
+  if (ids.length > 1) return null;
+  return ids[0] ?? r.duplicateOfId ?? null;
+}
+
+export type CommitPlan = {
+  input: ImportCommitInput;
+  /** Rows to book. */
+  book: number;
+  /** Logged amounts to fix (confirmed probable rows with a difference). */
+  fix: number;
+  /** Rows to book that still need a category (no default for their kind). */
+  missingCategory: number;
+  /** Probable rows nobody confirmed or rejected; they are left alone. */
+  pending: number;
+};
+
+/** Turns the review screen's choices into the commit request. */
+export function planCommit(
+  preview: ImportPreview,
+  choices: Record<number, RowChoice>,
+  defaults: { expense?: string | null; income?: string | null } = {},
+): CommitPlan {
+  const rows: ImportCommitRow[] = [];
+  const adjust = new Map<string, number>();
+  let missingCategory = 0;
+  let pending = 0;
+  for (const r of preview.rows) {
+    const c = choices[r.line] ?? initialChoice(r);
+    const status = effectiveStatus(r, c);
+    if (rowStatus(r) === 'probable' && c.verdict === 'pending') pending++;
+    if (status === 'probable' && c.verdict === 'confirmed' && r.diff != null && Math.abs(r.diff) >= 0.005) {
+      const id = matchedEntryId(r);
+      if (id) adjust.set(id, r.amount);
+    }
+    if (status !== 'new' || !c.include) continue;
+    const category = c.category || null;
+    if (!category && !(isIncoming(r) ? defaults.income : defaults.expense)) missingCategory++;
+    const row: ImportCommitRow = {
+      line: r.line,
+      date: r.date,
+      description: maskIbansIn(c.description.trim() || r.description || '') || null,
+      amount: r.amount,
+      kind: r.kind,
+      categoryLabel: category,
+    };
+    if (r.kind === 'EXPENSE' && c.repay && c.repay.person.trim() && c.repay.amount > 0) {
+      row.repay = { person: c.repay.person.trim(), amount: round2(Math.min(c.repay.amount, r.amount)) };
+    }
+    if (isIncoming(r) && c.settle && r.settle?.receivableIds?.length) row.settle = { receivableIds: [...r.settle.receivableIds] };
+    const note = fxNote(r);
+    if (note) row.note = note;
+    rows.push(row);
+  }
+  const input: ImportCommitInput = {
+    accountId: preview.accountId,
+    rows,
+    defaultExpenseCategory: defaults.expense || null,
+    defaultIncomeCategory: defaults.income || null,
+  };
+  if (adjust.size) input.adjust = [...adjust.entries()].map(([entryId, amount]) => ({ entryId, amount }));
+  return { input, book: rows.length, fix: adjust.size, missingCategory, pending };
+}
+
+/** Counts per status for the filter chips; prefers the server's, falls back to the rows. */
+export function importCounts(p: ImportPreview): { logged: number; probable: number; new: number; unread: number } {
+  const c = { logged: 0, probable: 0, new: 0, unread: p.unread?.length ?? 0 };
+  for (const r of p.rows) c[rowStatus(r)]++;
+  return p.counts ? { ...c, unread: p.counts.unread ?? c.unread } : c;
 }
