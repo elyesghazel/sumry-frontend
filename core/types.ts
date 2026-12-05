@@ -563,6 +563,8 @@ export type RepayRule = {
   /** 0 < share ≤ 1 of the expense. */
   share: number;
   active: boolean;
+  /** How often it fired; missing on older servers. */
+  hits?: number;
 };
 
 export type RepayRuleInput = { pattern: string; matchType?: MatchType; person: string; share: number; active?: boolean };

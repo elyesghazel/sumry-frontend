@@ -68,7 +68,7 @@ export function RepayRules() {
               <div key={r.id} className="repay-rule" style={{ opacity: r.active ? 1 : 0.55 }}>
                 <button className="grow repay-rule-main" onClick={() => setEditing(r)}>
                   <span className="truncate" style={{ display: 'block' }}><span className="faint small">{MATCH.find((m) => m.key === r.matchType)?.label ?? r.matchType.toLowerCase()}</span> <span className="mono">{r.pattern}</span></span>
-                  <span className="small">→ <strong>{r.person}</strong> <span className="faint">pays {shareLabel(r.share)}</span>{r.active ? null : <> <Tag>off</Tag></>}</span>
+                  <span className="small">→ <strong>{r.person}</strong> <span className="faint">pays {shareLabel(r.share)}{r.hits ? ` · ${r.hits} hit${r.hits === 1 ? '' : 's'}` : ''}</span>{r.active ? null : <> <Tag>off</Tag></>}</span>
                 </button>
                 <span className="row" style={{ gap: 6, flex: '0 0 auto' }}>
                   <button className="btn sm" onClick={() => toggle(r)}>{r.active ? 'Turn off' : 'Turn on'}</button>
