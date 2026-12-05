@@ -483,9 +483,15 @@ export function Import({ route }: { route: Route }) {
                   {plan.pending ? <span className="warn-text"> · {plan.pending} to confirm</span> : null}
                   {plan.missingCategory ? <span className="neg"> · {plan.missingCategory} need a category</span> : null}
                 </div>
-                <button className="btn primary lg" onClick={commit} disabled={busy || (!plan.book && !plan.fix) || plan.missingCategory > 0}>
+                {plan.missingCategory ? (
+                  <button className="btn lg" onClick={() => { setFilter('all'); setCollapsed((c) => ({ ...c, new: false })); window.setTimeout(() => document.querySelector('.imp-cat.uncat select')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }}>
+                    Pick {plan.missingCategory} categor{plan.missingCategory === 1 ? 'y' : 'ies'}
+                  </button>
+                ) : (
+                <button className="btn primary lg" onClick={commit} disabled={busy || (!plan.book && !plan.fix)}>
                   {busy ? 'Booking…' : plan.book ? `Book ${plan.book} row${plan.book === 1 ? '' : 's'}${plan.fix ? ` + fix ${plan.fix} amount${plan.fix === 1 ? '' : 's'}` : ''}` : plan.fix ? `Fix ${plan.fix} amount${plan.fix === 1 ? '' : 's'}` : 'Nothing to book'}
                 </button>
+                )}
               </div>
             </>
           ) : (
