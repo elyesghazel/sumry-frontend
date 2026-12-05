@@ -39,6 +39,7 @@ import type {
   ReceivableFilter,
   ReceivableInput,
   ReceivableList,
+  ReceivablePerson,
   ReceivablePatch,
   ReceivableSuggestion,
   RepayInput,
@@ -406,11 +407,14 @@ export function createApi(config: ApiConfig) {
     deleteReceivable: (token: string, id: string) =>
       request<void>(`/api/receivables/${id}`, { token, method: 'DELETE' }),
     settleReceivables: (token: string, input: SettleInput) =>
-      request<unknown>('/api/receivables/settle', { token, body: input }),
+      request<Receivable[]>('/api/receivables/settle', { token, body: input }),
     undoSettlement: (token: string, settlementId: string) =>
       request<void>(`/api/receivables/settlements/${settlementId}`, { token, method: 'DELETE' }),
     receivableSuggestions: (token: string, days = 45) =>
       request<ReceivableSuggestion[]>(`/api/receivables/suggestions${qs({ days })}`, { token }),
+    receivablePeople: (token: string) => request<ReceivablePerson[]>('/api/receivables/people', { token }),
+    setPersonAliases: (token: string, person: string, aliases: string[]) =>
+      request<ReceivablePerson>(`/api/receivables/people/${encodeURIComponent(person)}`, { token, body: { aliases }, method: 'PUT' }),
     repayRules: (token: string) => request<RepayRule[]>('/api/receivables/rules', { token }),
     createRepayRule: (token: string, input: RepayRuleInput) =>
       request<RepayRule>('/api/receivables/rules', { token, body: input }),

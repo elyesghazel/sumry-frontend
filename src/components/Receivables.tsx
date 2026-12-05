@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   type Receivable,
   type ReceivableSuggestion,
   type Transaction,
+  ApiError,
   cents,
   formatAmount,
   formatShortDate,
@@ -255,6 +256,69 @@ export function ReceivableEditor({ item, onClose, onDone }: { item: Receivable; 
       <Field label="Note">
         <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      <ErrorLine>{error}</ErrorLine>
+    </Modal>
+  );
+}
+
+/**
+ * The names a person pays from on bank texts ("bargellesi claudia"). Suggestions that contain
+ * one are marked as likely. Sumry learns them from settlements; here they can be fixed.
+ */
+export function AliasEditor({ person, onClose }: { person: string; onClose: () => void }) {
+  const { token, toast } = useStore();
+  const [aliases, setAliases] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let off = false;
+    api.receivablePeople(token)
+      .then((list) => { if (!off) setAliases(list.find((p) => personKey(p.person) === personKey(person))?.aliases ?? []); })
+      .catch((e) => { if (!off) { setAliases([]); setError(e instanceof ApiError && e.status === 404 ? 'This server does not keep bank names yet.' : e instanceof Error ? e.message : 'Could not load'); } });
+    return () => { off = true; };
+  }, [token, person]);
+
+  const add = () => {
+    const a = draft.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (a.length < 3 || !aliases || aliases.includes(a)) return setDraft('');
+    setAliases([...aliases, a]);
+    setDraft('');
+  };
+  const save = async () => {
+    if (!token || !aliases) return;
+    setBusy(true); setError(null);
+    try {
+      await api.setPersonAliases(token, person, aliases);
+      toast('Saved');
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={`${person} on bank texts`} onClose={onClose} footer={<>
+      <span className="grow" />
+      <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+      <button className="btn primary" onClick={save} disabled={busy || aliases === null}>{busy ? 'Saving…' : 'Save'}</button>
+    </>}>
+      <p className="small muted">An incoming payment whose text contains one of these names is suggested as {person}&apos;s repayment first.</p>
+      {aliases === null ? <p className="small faint">Loading…</p> : aliases.length ? (
+        <div className="chips">
+          {aliases.map((a) => (
+            <button key={a} type="button" className="chip big" onClick={() => setAliases(aliases.filter((x) => x !== a))} aria-label={`Remove ${a}`}>{a} ×</button>
+          ))}
+        </div>
+      ) : <p className="small faint">None yet. Sumry learns them when you settle with a TWINT payment.</p>}
+      <div className="row" style={{ gap: 8 }}>
+        <input className="input lg grow" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} placeholder="ismail alaa" autoCapitalize="none" />
+        <button type="button" className="btn" onClick={add} disabled={draft.trim().length < 3}>Add</button>
+      </div>
       <ErrorLine>{error}</ErrorLine>
     </Modal>
   );

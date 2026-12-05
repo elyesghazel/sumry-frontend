@@ -99,6 +99,15 @@ describe('receivables api', () => {
     expect(calls[3].url).toBe('https://sumry.test/api/receivables/rules/test?description=TWINT%20ALAA%20ISMAIL');
   });
 
+  it('reads and replaces a person\'s bank names', async () => {
+    const { api, calls } = fakeApi([]);
+    await api.receivablePeople('tok');
+    await api.setPersonAliases('tok', 'Mama Ismail', ['ismail alaa']);
+    expect(calls[0]).toMatchObject({ url: 'https://sumry.test/api/receivables/people', method: 'GET' });
+    expect(calls[1]).toMatchObject({ url: 'https://sumry.test/api/receivables/people/Mama%20Ismail', method: 'PUT' });
+    expect(JSON.parse(calls[1].body!)).toEqual({ aliases: ['ismail alaa'] });
+  });
+
   it('sends repay with a new entry', async () => {
     const { api, calls } = fakeApi({});
     await api.createTransaction('tok', { amount: 146, description: 'AS Moto Sport', categoryLabel: 'Moto', date: '2026-12-04T12:00:00Z', userAccountId: 'a1', repay: { person: 'Levin', share: 1 } });

@@ -14,7 +14,7 @@ import { api } from '../api';
 import { href, useSnoozes, useStore, type Route } from '../store';
 import { Empty, ErrorLine, Num, Section, Segmented, Tag } from '../ui';
 import { PageHead } from '../components/Nav';
-import { ReceivableEditor, SettleModal, SuggestionCard } from '../components/Receivables';
+import { AliasEditor, ReceivableEditor, SettleModal, SuggestionCard } from '../components/Receivables';
 
 const FILTERS: { key: ReceivableFilter; label: string }[] = [
   { key: 'open', label: 'Open' },
@@ -34,6 +34,7 @@ export function Owed({ route }: { route: Route }) {
   const [error, setError] = useState<string | null>(null);
   const [settling, setSettling] = useState<{ items: Receivable[]; tx?: string | null } | null>(null);
   const [editing, setEditing] = useState<Receivable | null>(null);
+  const [aliasFor, setAliasFor] = useState<string | null>(null);
   const [snoozed, snooze] = useSnoozes();
 
   const load = useCallback(async () => {
@@ -124,9 +125,12 @@ export function Owed({ route }: { route: Route }) {
                     {g.open > 0.005 ? <>owes <strong className="num money owed-amt">{formatAmount(g.open)}</strong></> : <>paid back <span className="num money">{formatAmount(g.total)}</span></>}
                   </div>
                 </div>
-                {openItems.length > 1 ? (
-                  <button className="btn" onClick={() => setSettling({ items: openItems })}>All paid</button>
-                ) : null}
+                <div className="owed-head-actions">
+                  <button className="btn ghost" onClick={() => setAliasFor(g.person)} aria-label={`Bank names for ${g.person}`}>Bank names</button>
+                  {openItems.length > 1 ? (
+                    <button className="btn" onClick={() => setSettling({ items: openItems })}>All paid</button>
+                  ) : null}
+                </div>
               </header>
               <div className="owed-items">
                 {g.items.map((r) => {
@@ -183,6 +187,7 @@ export function Owed({ route }: { route: Route }) {
           onDone={changed}
         />
       ) : null}
+      {aliasFor ? <AliasEditor person={aliasFor} onClose={() => setAliasFor(null)} /> : null}
       {editing ? <ReceivableEditor item={editing} onClose={() => setEditing(null)} onDone={changed} /> : null}
     </>
   );

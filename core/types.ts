@@ -521,6 +521,7 @@ export type Receivable = {
     categoryLabel: string | null;
     accountId: string | null;
     accountName: string | null;
+    currency?: string | null;
   } | null;
   settlements: ReceivableSettlement[];
 };
@@ -542,6 +543,9 @@ export type SettleInput = {
   /** Settlement day when paid outside Sumry (default today); otherwise the incoming entry's date. */
   date?: string | null;
 };
+
+/** The bank names a person pays from ("bargellesi claudia"), learnt from settlements or set by hand. */
+export type ReceivablePerson = { person: string; aliases: string[] };
 
 /** An incoming payment that looks like it repays open receivables. */
 export type ReceivableSuggestion = {

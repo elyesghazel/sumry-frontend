@@ -660,6 +660,7 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
 .owed-total { margin-top: 2px; }
 .owed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
 .owed-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.owed-head-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .owed-name { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 .owed-amt { color: var(--ink); font-size: 15px; }
 .owed-items { display: flex; flex-direction: column; }
