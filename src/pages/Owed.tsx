@@ -87,7 +87,7 @@ export function Owed({ route }: { route: Route }) {
 
       {filter !== 'settled' ? (
         <section className="panel fade-in">
-          <header className="panel-head"><h2>Expected back</h2><span className="tiny faint">{groups.filter((g) => g.open > 0.005).length} people</span></header>
+          <header className="panel-head"><h2>Expected back</h2><span className="tiny faint">{(() => { const n = groups.filter((g) => g.open > 0.005).length; return `${n} ${n === 1 ? 'person' : 'people'}`; })()}</span></header>
           <div className="hero-value money owed-total">
             <Num value={totalOpen} />
             <span className="unit">{CURRENCY}</span>
