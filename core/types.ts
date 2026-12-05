@@ -111,7 +111,10 @@ export type BudgetProgress = {
   limitAmount: number;
   spentAmount: number;
   remaining: number;
+  /** The real share spent, e.g. 143.0; older servers capped it at 100. */
   percentage: number;
+  /** How far spending is past the effective limit (≥ 0). Missing on older servers. */
+  overBy?: number;
   period: BudgetPeriod;
   periodStart: string;
   periodEnd: string;

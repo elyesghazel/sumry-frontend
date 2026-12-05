@@ -7,6 +7,7 @@ import {
   type Pot,
   type Subscription,
   addDays,
+  budgetShareLabel,
   dayOf,
   formatAmount,
   formatLongDate,
@@ -237,9 +238,9 @@ function PotRow({ pot: p }: { pot: Pot }) {
       <div style={{ margin: '6px 0 3px' }}><Meter ratio={p.ratio} tone={p.kind === 'goal' ? (p.status === 'behind' ? 'warn' : 'ok') : tone} /></div>
       <div className="tiny faint">
         {p.kind === 'budget'
-          ? p.remaining >= 0
-            ? `${formatAmount(p.remaining)} left · ${formatAmount(p.budget.perDayLeft)}/day · ${p.budget.daysLeft} d`
-            : <span className="neg">{formatAmount(-p.remaining)} over · {p.budget.daysLeft} d left</span>
+          ? p.overBy <= 0.005
+            ? `${p.percent}% · ${formatAmount(p.remaining)} left · ${formatAmount(p.budget.perDayLeft)}/day · ${p.budget.daysLeft} d`
+            : <span className="neg">{budgetShareLabel(p, formatAmount)} · {p.budget.daysLeft} d left</span>
           : p.status === 'done'
             ? 'reached'
             : `${Math.round(p.ratio * 100)}%${p.goal.targetDate ? ` · by ${formatShortDate(p.goal.targetDate)}` : ''}${p.goal.requiredPerMonth ? ` · ${formatAmount(p.goal.requiredPerMonth)}/mo needed` : ''}${p.status === 'behind' ? ' · behind' : ''}`}
@@ -273,7 +274,7 @@ function PotDetail({ pot, onClose, onEditBudget, onEditGoal, onContribute }: { p
         </div>
         <Meter ratio={pot.ratio} tone={pot.status === 'over' ? 'over' : pot.status === 'warn' ? 'warn' : 'ok'} />
         <div className="stats" style={{ marginTop: 6 }}>
-          <Stat label={pot.remaining >= 0 ? 'Left' : 'Over'} value={formatAmount(Math.abs(pot.remaining))} />
+          <Stat label={pot.overBy > 0.005 ? 'Over' : 'Left'} value={formatAmount(pot.overBy > 0.005 ? pot.overBy : Math.max(0, pot.remaining))} foot={<span className={`tiny ${pot.overBy > 0.005 ? 'neg' : 'faint'}`}>{pot.percent}% used</span>} />
           <Stat label="Per day left" value={formatAmount(b.perDayLeft)} foot={<span className="tiny faint">{b.daysLeft} days left</span>} />
           <Stat label="Pace" value={b.pace === 'over' ? 'Over' : b.pace === 'under' ? 'Under' : 'On'} foot={<span className="tiny faint">{formatShortDate(b.periodStart)} – {formatShortDate(b.periodEnd)}</span>} />
         </div>

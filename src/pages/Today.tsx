@@ -5,6 +5,8 @@ import {
   type Transaction,
   CURRENCY,
   addDays,
+  budgetPot,
+  budgetShareLabel,
   dailyAllowance,
   dayOf,
   formatAmount,
@@ -190,7 +192,7 @@ export function Today() {
                     </div>
                     <div style={{ marginTop: 5 }}><Meter ratio={p.ratio} tone={p.status === 'over' ? 'over' : p.status === 'warn' ? 'warn' : 'ok'} /></div>
                     <div className="tiny faint" style={{ marginTop: 3 }}>
-                      {p.remaining >= 0 ? `${formatAmount(p.remaining)} left · ${p.kind === 'budget' ? `${p.budget.daysLeft} d` : ''}` : <span className="neg">{formatAmount(-p.remaining)} over</span>}
+                      {p.kind !== 'budget' ? null : p.overBy <= 0.005 ? `${p.percent}% · ${formatAmount(p.remaining)} left · ${p.budget.daysLeft} d` : <span className="neg">{budgetShareLabel(p, formatAmount)}</span>}
                     </div>
                   </a>
                 ))}
@@ -323,7 +325,7 @@ function InboxRow({
           <span className="dot" style={{ background: 'var(--neg)' }} />
           <div className="grow">
             <div className="truncate">{item.budget.categoryLabel} over budget</div>
-            <div className="tiny faint num money">{formatAmount(item.budget.spentAmount)} of {formatAmount(item.budget.effectiveLimit)} · {formatAmount(item.over)} over · {item.budget.daysLeft} d left</div>
+            <div className="tiny faint num money">{formatAmount(item.budget.spentAmount)} of {formatAmount(item.budget.effectiveLimit)} · {budgetShareLabel(budgetPot(item.budget), formatAmount)} · {item.budget.daysLeft} d left</div>
           </div>
           <div className="it-actions">
             <button className="btn sm" onClick={() => navigate('plan', { pot: item.budget.budgetId })}>Open</button>

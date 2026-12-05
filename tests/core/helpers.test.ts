@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  budgetPot,
+  budgetShareLabel,
   dailyAllowance,
   maskIban,
   maskIbansIn,
@@ -287,5 +289,21 @@ describe('mergePots', () => {
     ]);
     expect(pots[0]).toMatchObject({ current: 120, target: 100, remaining: -20 });
     expect(pots[3]).toMatchObject({ ratio: 0.25, remaining: 750 });
+  });
+});
+
+describe('budget share', () => {
+  it('is not capped at 100% and reports overBy', () => {
+    const p = budgetPot(progress({ spentAmount: 143, percentage: 100, remaining: -43 }));
+    expect(p.percent).toBe(143);
+    expect(p.overBy).toBe(43);
+    expect(budgetShareLabel(p, (n) => n.toFixed(2))).toBe('143% · 43.00 over');
+  });
+
+  it('prefers the server overBy and stays quiet under the limit', () => {
+    expect(budgetPot(progress({ spentAmount: 150, overBy: 49.5 })).overBy).toBe(49.5);
+    const ok = budgetPot(progress());
+    expect(ok.overBy).toBe(0);
+    expect(budgetShareLabel(ok, (n) => n.toFixed(2))).toBe('50%');
   });
 });

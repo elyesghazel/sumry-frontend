@@ -276,13 +276,17 @@ export function ErrorLine({ children }: { children: ReactNode }) {
   return <div className="neg small">{children}</div>;
 }
 
-/** Progress bar coloured by pace: calm by default, accent when close, red when over. */
+/**
+ * Progress bar coloured by pace: calm by default, accent when close, red when over. Past
+ * 100% the bar fills and a tick marks where the limit sat, so 143% looks different from 101%.
+ */
 export function Meter({ ratio, tone }: { ratio: number; tone?: 'ok' | 'warn' | 'over' }) {
   const t = tone ?? (ratio > 1 ? 'over' : ratio > 0.85 ? 'warn' : 'ok');
   const color = t === 'over' ? 'var(--neg)' : t === 'warn' ? 'var(--accent)' : 'var(--ink)';
   return (
-    <div className="bar-track">
+    <div className="bar-track meter-track">
       <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(1.5, ratio * 100))}%`, background: color }} />
+      {ratio > 1.005 && Number.isFinite(ratio) ? <span className="meter-limit" style={{ left: `${100 / ratio}%` }} aria-hidden /> : null}
     </div>
   );
 }

@@ -315,6 +315,8 @@ label.caption { display: block; margin-bottom: 6px; }
 
 .bar-track { height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
 .bar-fill { height: 100%; border-radius: 2px; transition: width 300ms ease; }
+.meter-track { position: relative; overflow: visible; }
+.meter-limit { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
 
 .list { display: flex; flex-direction: column; }
 .list > * { padding: var(--row) 0; border-bottom: 1px solid var(--rule); }

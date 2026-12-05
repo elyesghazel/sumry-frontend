@@ -22,7 +22,14 @@ type PotBase = {
   status: PotStatus;
 };
 
-export type BudgetPot = PotBase & { kind: 'budget'; budget: BudgetProgress };
+export type BudgetPot = PotBase & {
+  kind: 'budget';
+  budget: BudgetProgress;
+  /** Whole percent spent, not capped: 143 when a third over. */
+  percent: number;
+  /** Spent past the limit, ≥ 0. */
+  overBy: number;
+};
 export type GoalPot = PotBase & { kind: 'goal'; goal: Goal };
 export type Pot = BudgetPot | GoalPot;
 
@@ -44,7 +51,14 @@ export function budgetPot(b: BudgetProgress): BudgetPot {
     remaining: target - b.spentAmount,
     status,
     budget: b,
+    percent: Math.round(ratio * 100),
+    overBy: b.overBy != null && Number.isFinite(b.overBy) ? Math.max(0, b.overBy) : Math.max(0, b.spentAmount - target),
   };
+}
+
+/** "143% · 43.00 over" / "62%": the budget's share as a label, never capped at 100. */
+export function budgetShareLabel(p: Pick<BudgetPot, 'percent' | 'overBy'>, format: (n: number) => string): string {
+  return p.overBy > 0.005 ? `${p.percent}% · ${format(p.overBy)} over` : `${p.percent}%`;
 }
 
 export function goalPot(g: Goal): GoalPot {
