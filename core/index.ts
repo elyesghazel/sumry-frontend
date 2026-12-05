@@ -11,6 +11,7 @@ export * from './today';
 export * from './pots';
 export * from './iban';
 export * from './importing';
+export * from './receivables';
 export * from './plan';
 export * from './admin';
 export * from './markdown';

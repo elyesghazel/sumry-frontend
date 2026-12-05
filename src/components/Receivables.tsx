@@ -1,0 +1,249 @@
+import { useMemo, useState } from 'react';
+import {
+  type Receivable,
+  type ReceivableSuggestion,
+  type Transaction,
+  cents,
+  formatAmount,
+  formatShortDate,
+  knownPeople,
+  maskIbansIn,
+  personKey,
+} from '../../core';
+import { api } from '../api';
+import { useStore } from '../store';
+import { ErrorLine, Field, Modal } from '../ui';
+
+const parseNum = (s: string) => Number.parseFloat(s.replace(/'/g, '').replace(',', '.'));
+
+/** Free-text person with the people already used as suggestions. */
+export function PersonInput({ value, onChange, autoFocus, id = 'people' }: { value: string; onChange: (v: string) => void; autoFocus?: boolean; id?: string }) {
+  const { receivables, transactions } = useStore();
+  const people = useMemo(() => knownPeople(receivables, transactions), [receivables, transactions]);
+  return (
+    <>
+      <input className="input lg" list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Levin, Mama…" autoFocus={autoFocus} autoCapitalize="words" autoComplete="off" />
+      <datalist id={id}>{people.map((p) => <option key={p} value={p} />)}</datalist>
+    </>
+  );
+}
+
+/** Quick picks for the people used most, so a thumb rarely has to type. */
+export function PeopleChips({ value, onPick, max = 5 }: { value: string; onPick: (p: string) => void; max?: number }) {
+  const { receivables, transactions } = useStore();
+  const people = useMemo(() => knownPeople(receivables, transactions).slice(0, max), [receivables, transactions, max]);
+  if (!people.length) return null;
+  return (
+    <div className="chips">
+      {people.map((p) => (
+        <button key={p} type="button" className="chip big" aria-pressed={personKey(p) === personKey(value)} onClick={() => onPick(p)}>{p}</button>
+      ))}
+    </div>
+  );
+}
+
+/** One tap: "Repayment for Alaa Ismail 17 Nov? +23.50 from TWINT …  [Settle]". */
+export function SuggestionCard({ s, onDone, onDismiss }: { s: ReceivableSuggestion; onDone: () => void; onDismiss?: () => void }) {
+  const { token, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const settle = async () => {
+    if (!token || busy) return;
+    setBusy(true);
+    try {
+      await api.settleReceivables(token, { transactionId: s.transactionId, allocations: (s.receivableIds ?? []).map((receivableId) => ({ receivableId })) });
+      toast(`Settled ${s.person} ${formatAmount(s.total ?? s.amount)}`);
+      onDone();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not settle');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="suggest">
+      <div className="grow">
+        <div className="suggest-label">{s.label || `Repayment from ${s.person}?`}</div>
+        <div className="small muted">
+          <span className="num money pos">+{formatAmount(s.amount)}</span>
+          {s.description ? <> from <span className="truncate-inline">{maskIbansIn(s.description)}</span></> : null}
+          {s.date ? <span className="faint"> · {formatShortDate(s.date)}</span> : null}
+          {s.total != null && Math.abs(s.total - s.amount) > 0.005 ? <span className="faint"> · settles {formatAmount(s.total)}</span> : null}
+        </div>
+      </div>
+      <div className="suggest-actions">
+        {onDismiss ? <button className="btn ghost" onClick={onDismiss} disabled={busy}>Not now</button> : null}
+        <button className="btn primary" onClick={settle} disabled={busy}>{busy ? 'Settling…' : 'Settle'}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Incoming entries that could have paid `items`, the likeliest first. */
+function candidatesFor(items: Receivable[], transactions: Transaction[], total: number) {
+  const earliest = items.map((r) => r.transaction?.date ?? r.createdAt).filter(Boolean).sort()[0]?.slice(0, 10) ?? '';
+  const names = [...new Set(items.map((r) => personKey(r.person)))];
+  return transactions
+    .filter((t) => (t.kind === 'INCOME' || t.kind === 'TRANSFER_IN') && t.date.slice(0, 10) >= earliest)
+    .map((t) => {
+      const left = cents(t.amount - (t.repayment ?? 0));
+      const named = names.some((n) => n && (t.description ?? '').toLocaleLowerCase().includes(n));
+      const exact = Math.abs(left - total) < 0.005;
+      return { t, left, score: (exact ? 4 : 0) + (named ? 2 : 0) + (left >= total ? 1 : 0) };
+    })
+    .filter((c) => c.left > 0.005)
+    .sort((a, b) => b.score - a.score || b.t.date.localeCompare(a.t.date))
+    .slice(0, 8);
+}
+
+/**
+ * Mark one receivable (or all of a person's) as paid: by an incoming entry, or outside
+ * Sumry (cash handed over, forgiven).
+ */
+export function SettleModal({ items, onClose, onDone, presetTransactionId }: { items: Receivable[]; onClose: () => void; onDone: () => void; presetTransactionId?: string | null }) {
+  const { token, transactions, toast } = useStore();
+  const open = items.filter((r) => r.open > 0.005);
+  const total = cents(open.reduce((s, r) => s + r.open, 0));
+  const single = open.length === 1;
+  const [amount, setAmount] = useState(total.toFixed(2));
+  const [txId, setTxId] = useState<string>(presetTransactionId ?? '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const candidates = useMemo(() => candidatesFor(open, transactions, total), [open, transactions, total]); // eslint-disable-line react-hooks/exhaustive-deps
+  const value = single ? parseNum(amount) : total;
+  const picked = candidates.find((c) => c.t.id === txId);
+  const valid = Number.isFinite(value) && value > 0 && value <= total + 0.005 && (!picked || value <= picked.left + 0.005);
+
+  const submit = async () => {
+    if (!token || !valid) return;
+    setBusy(true); setError(null);
+    try {
+      await api.settleReceivables(token, {
+        transactionId: txId || null,
+        allocations: single ? [{ receivableId: open[0].id, amount: cents(value) }] : open.map((r) => ({ receivableId: r.id })),
+        note: note.trim() || null,
+      });
+      toast(`Marked ${formatAmount(value)} as paid`);
+      onDone();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not settle');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const person = open[0]?.person ?? items[0]?.person ?? '';
+  return (
+    <Modal
+      title={single ? `${person} paid back` : `${person} paid it all back`}
+      onClose={onClose}
+      footer={<>
+        <span className="grow" />
+        <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={submit} disabled={busy || !valid}>{busy ? 'Saving…' : `Mark ${Number.isFinite(value) ? formatAmount(value) : ''} paid`}</button>
+      </>}
+    >
+      {single ? (
+        <Field label={`Amount · open ${formatAmount(total)}`}>
+          <input className="input serif num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </Field>
+      ) : (
+        <p className="small muted">{open.length} items, <span className="num money">{formatAmount(total)}</span> in total.</p>
+      )}
+      <div className="caption">Paid with</div>
+      <div className="pick-list" role="radiogroup">
+        <label className={`pick ${txId === '' ? 'on' : ''}`}>
+          <input type="radio" name="paid-with" checked={txId === ''} onChange={() => setTxId('')} />
+          <span className="grow">
+            <span>Outside Sumry</span>
+            <span className="tiny faint">Cash, forgiven, or not booked here</span>
+          </span>
+        </label>
+        {candidates.map(({ t, left }) => (
+          <label key={t.id} className={`pick ${txId === t.id ? 'on' : ''}`}>
+            <input type="radio" name="paid-with" checked={txId === t.id} onChange={() => setTxId(t.id)} />
+            <span className="grow" style={{ minWidth: 0 }}>
+              <span className="truncate" style={{ display: 'block' }}>{t.description ? maskIbansIn(t.description) : t.categoryLabel ?? 'Incoming'}</span>
+              <span className="tiny faint">{formatShortDate(t.date)}{Math.abs(left - t.amount) > 0.005 ? ` · ${formatAmount(left)} unused` : ''}</span>
+            </span>
+            <span className="num money pos">+{formatAmount(t.amount)}</span>
+          </label>
+        ))}
+      </div>
+      {!candidates.length ? <p className="tiny faint">No incoming entry since the expense has money left to match.</p> : null}
+      <Field label="Note (optional)">
+        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Cash at dinner" />
+      </Field>
+      <ErrorLine>{error}</ErrorLine>
+    </Modal>
+  );
+}
+
+/** Change who owes it or how much, or remove it. */
+export function ReceivableEditor({ item, onClose, onDone }: { item: Receivable; onClose: () => void; onDone: () => void }) {
+  const { token, toast } = useStore();
+  const [person, setPerson] = useState(item.person);
+  const [amount, setAmount] = useState(item.amount.toFixed(2));
+  const [note, setNote] = useState(item.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const value = parseNum(amount);
+  const max = item.transaction?.amount ?? Infinity;
+  const valid = person.trim() && Number.isFinite(value) && value > 0 && value <= max + 0.005 && value >= item.settled - 0.005;
+
+  const save = async () => {
+    if (!token || !valid) return;
+    setBusy(true); setError(null);
+    try {
+      await api.updateReceivable(token, item.id, { person: person.trim(), amount: cents(value), note: note.trim() || null });
+      toast('Saved');
+      onDone();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!token || !window.confirm(`Remove this? ${item.person} no longer owes it${item.settlements.length ? ' and its repayments are unlinked' : ''}.`)) return;
+    setBusy(true);
+    try {
+      await api.deleteReceivable(token, item.id);
+      toast('Removed');
+      onDone();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Owed back"
+      onClose={onClose}
+      footer={<>
+        <button className="btn danger" onClick={remove} disabled={busy}>Remove</button>
+        <span className="grow" />
+        <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn primary" onClick={save} disabled={busy || !valid}>{busy ? 'Saving…' : 'Save'}</button>
+      </>}
+    >
+      {item.transaction ? (
+        <p className="small muted">{item.transaction.description ?? 'Expense'} · {formatShortDate(item.transaction.date)} · <span className="num money">{formatAmount(item.transaction.amount)}</span></p>
+      ) : null}
+      <Field label="Who pays it back"><PersonInput value={person} onChange={setPerson} id="people-edit" /></Field>
+      <Field label={`Amount${Number.isFinite(max) ? ` · of ${formatAmount(max)}` : ''}`}>
+        <input className="input serif num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </Field>
+      {item.settled > 0.005 ? <p className="tiny faint">{formatAmount(item.settled)} is already paid back, so it can't go below that.</p> : null}
+      <Field label="Note">
+        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      <ErrorLine>{error}</ErrorLine>
+    </Modal>
+  );
+}

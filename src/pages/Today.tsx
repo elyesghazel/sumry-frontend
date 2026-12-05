@@ -9,6 +9,7 @@ import {
   budgetShareLabel,
   dailyAllowance,
   dayOf,
+  expectedBack,
   formatAmount,
   formatShortDate,
   formatSigned,
@@ -29,10 +30,11 @@ import { PageHead, useShell } from '../components/Nav';
 import { TxList } from '../components/TxList';
 import { TransactionEditor } from '../components/Editor';
 import { UpgradeBanner } from '../components/Upgrade';
+import { SuggestionCard } from '../components/Receivables';
 
 /** Can I spend? Does anything need me? What's coming? In that order. */
 export function Today() {
-  const { accounts, transactions, upcoming, progress, budgets, goals, safe, forecast, token, refresh, toast } = useStore();
+  const { accounts, transactions, upcoming, progress, budgets, goals, safe, forecast, token, refresh, toast, receivables, suggestions } = useStore();
   const { newEntry } = useShell();
   const [editor, setEditor] = useState<Transaction | null>(null);
   const [snoozed, snooze] = useSnoozes();
@@ -60,6 +62,8 @@ export function Today() {
     return upcoming.filter((o) => !o.overdue && dayOf(o.date) >= todayKey && dayOf(o.date) <= last);
   }, [upcoming, todayKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const committed = safe ? safe.upcomingExpenses + safe.upcomingTransfersOut : 0;
+  const owedBack = expectedBack(receivables);
+  const repayments = suggestions.filter((s) => !snoozed.has(`repay:${s.transactionId}`)).slice(0, 3);
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     if (!token) return;
@@ -103,6 +107,11 @@ export function Today() {
                     <div className="faint">
                       <span className="num money">{formatAmount(safe.balance)}</span> on hand − <span className="num money">{formatAmount(committed)}</span> committed
                     </div>
+                    {owedBack > 0.005 ? (
+                      <a className="owed-link" href={href('owed')}>
+                        Expected back <strong className="num money">{CURRENCY} {formatAmount(owedBack)}</strong> <span className="faint">· not counted</span>
+                      </a>
+                    ) : null}
                   </div>
                 </div>
                 <div className={`meter ${allowance.over ? 'over' : allowance.ratio > 0.85 ? 'warn' : 'ok'}`}>
@@ -118,6 +127,20 @@ export function Today() {
               </>
             ) : <Empty>Loading…</Empty>}
           </section>
+
+          {repayments.length ? (
+            <section className="panel fade-in">
+              <header className="panel-head">
+                <h2>Repayments</h2>
+                <a className="link small" href={href('owed')}>Owed to me →</a>
+              </header>
+              <div className="stack" style={{ gap: 10 }}>
+                {repayments.map((s) => (
+                  <SuggestionCard key={s.transactionId} s={s} onDone={() => refresh(['core', 'budgets', 'insights'])} onDismiss={() => snooze(`repay:${s.transactionId}`, 7)} />
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           {/* Account strip (phones; the sidebar lists them on wide screens). */}
           <div className="acct-strip show-sm-flex">

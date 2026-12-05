@@ -65,7 +65,12 @@ export type Transaction = {
    * spending and income statistics count; balances keep using `amount`. Missing on older servers.
    */
   ownAmount?: number;
+  /** Receivables on this expense (who pays what back). Missing on older servers. */
+  receivables?: TxReceivable[];
 };
+
+/** The short receivable shape that rides on a transaction. */
+export type TxReceivable = { id: string; person: string; amount: number; open: number };
 
 export type TransactionPage = {
   items: Transaction[];
@@ -412,6 +417,90 @@ export type ImportCommit = {
   skipped: { line: number; reason: string }[];
   transactions: Transaction[];
 };
+
+// ---- receivables ("paid for someone", GET /api/receivables)
+
+export type ReceivableStatus = 'OPEN' | 'SETTLED';
+export type ReceivableFilter = 'open' | 'settled' | 'all';
+
+export type ReceivableSettlement = {
+  id: string;
+  /** The incoming transaction that paid it; null when settled outside Sumry (cash, forgiven). */
+  transactionId: string | null;
+  amount: number;
+  date: string;
+  note: string | null;
+};
+
+export type Receivable = {
+  id: string;
+  transactionId: string;
+  person: string;
+  amount: number;
+  /** Settled so far. */
+  settled: number;
+  /** Still owed. */
+  open: number;
+  status: ReceivableStatus;
+  note: string | null;
+  createdAt: string;
+  transaction: {
+    id: string;
+    date: string;
+    description: string | null;
+    amount: number;
+    categoryLabel: string | null;
+    accountId: string | null;
+    accountName: string | null;
+  } | null;
+  settlements: ReceivableSettlement[];
+};
+
+export type ReceivableList = {
+  totalOpen: number;
+  people: { person: string; open: number; count: number }[];
+  items: Receivable[];
+};
+
+export type ReceivableInput = { transactionId: string; person: string; amount?: number; share?: number };
+export type ReceivablePatch = { person?: string; amount?: number; note?: string | null };
+
+export type SettleInput = {
+  /** The incoming transaction that paid it; leave out for "settled outside Sumry". */
+  transactionId?: string | null;
+  allocations: { receivableId: string; amount?: number }[];
+  note?: string | null;
+};
+
+/** An incoming payment that looks like it repays open receivables. */
+export type ReceivableSuggestion = {
+  transactionId: string;
+  date: string;
+  description: string | null;
+  amount: number;
+  person: string;
+  receivableIds: string[];
+  total: number;
+  label: string;
+  confidence: 'high' | 'medium';
+};
+
+/** A rule that marks matching expenses as paid for someone ("ALAA ISMAIL" → Mama, all). */
+export type RepayRule = {
+  id: string;
+  pattern: string;
+  matchType: MatchType;
+  person: string;
+  /** 0 < share ≤ 1 of the expense. */
+  share: number;
+  active: boolean;
+};
+
+export type RepayRuleInput = { pattern: string; matchType?: MatchType; person: string; share: number; active?: boolean };
+export type RepayRuleTest = { rule: RepayRule | null; person: string | null; share: number | null };
+
+/** On a new expense: who pays (part of) it back. `amount` or `share`; neither = all of it. */
+export type RepayInput = { person: string; amount?: number; share?: number };
 
 export type ExportParams = { from?: string; to?: string; accountId?: string };
 

@@ -9,12 +9,13 @@ import { Insights } from './pages/Insights';
 import { Settings } from './pages/Settings';
 import { AccountDetail } from './pages/AccountDetail';
 import { Admin } from './pages/Admin';
+import { Owed } from './pages/Owed';
 import { ResetPassword } from './pages/Reset';
 import { BottomTabs, MobileTop, NAV, Palette, ShellContext, Sidebar, useGoKeys, type ShellApi } from './components/Nav';
 import { TransactionEditor } from './components/Editor';
 import { LegalPage, legalDocForPath } from './legal';
 
-const TITLES: Record<string, string> = { import: 'Import', account: 'Account', settings: 'Settings', admin: 'Admin' };
+const TITLES: Record<string, string> = { import: 'Import', account: 'Account', settings: 'Settings', admin: 'Admin', owed: 'Owed to me' };
 
 function Shell() {
   const { status, error, accounts } = useStore();
@@ -72,6 +73,7 @@ function Shell() {
             {route.page === 'settings' ? <Settings route={route} /> : null}
             {route.page === 'account' ? <AccountDetail route={route} /> : null}
             {route.page === 'admin' ? <Admin route={route} /> : null}
+            {route.page === 'owed' ? <Owed route={route} /> : null}
           </main>
         </div>
       </div>

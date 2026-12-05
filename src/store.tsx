@@ -22,6 +22,8 @@ import {
   type Planned,
   type Preferences,
   type Profile,
+  type ReceivableList,
+  type ReceivableSuggestion,
   type Rule,
   type SafeToSpend,
   type Subscriptions,
@@ -62,6 +64,10 @@ type Ctx = {
   forecast: Forecast | null;
   subscriptions: Subscriptions | null;
   preferences: Preferences | null;
+  /** Open receivables (who owes what back); null on a backend without them. */
+  receivables: ReceivableList | null;
+  /** Incoming payments that look like repayments, for one-tap settling. */
+  suggestions: ReceivableSuggestion[];
 
   loading: boolean;
   error: string | null;
@@ -84,7 +90,7 @@ type Ctx = {
   toast: (message: string) => void;
 };
 
-export type Domain = 'core' | 'budgets' | 'planned' | 'goals' | 'rules' | 'insights' | 'prefs' | 'profile';
+export type Domain = 'core' | 'budgets' | 'planned' | 'goals' | 'rules' | 'insights' | 'prefs' | 'profile' | 'receivables';
 
 const Ctx = createContext<Ctx | null>(null);
 
@@ -118,6 +124,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscriptions | null>(null);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [receivables, setReceivables] = useState<ReceivableList | null>(null);
+  const [suggestions, setSuggestions] = useState<ReceivableSuggestion[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,6 +193,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setAccounts([]); setCategories([]); setTransactions([]); setBudgets([]); setProgress([]);
     setPlanned([]); setUpcoming([]); setSafe(null); setGoals([]); setRules([]);
     setForecast(null); setSubscriptions(null); setPreferences(null);
+    setReceivables(null); setSuggestions([]);
     setToastMsg(null);
     setStatus('signed-out');
   }, []);
@@ -235,6 +244,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (want('rules')) jobs.push(api.rules(t).then(setRules));
         if (want('insights') || want('core')) {
           jobs.push(api.forecast(t).then(setForecast), api.subscriptions(t).then(setSubscriptions));
+        }
+        if (want('receivables') || want('core')) {
+          // Optional: an older backend has no receivables; that must not fail the load.
+          const optional = <T,>(set: (v: T) => void, empty: T) => (e: unknown) => {
+            if (e instanceof ApiError && e.status === 401) throw e;
+            set(empty);
+          };
+          jobs.push(
+            api.receivables(t, 'open').then(setReceivables, optional(setReceivables, null)),
+            api.receivableSuggestions(t).then((s) => setSuggestions(Array.isArray(s) ? s : []), optional(setSuggestions, [] as ReceivableSuggestion[])),
+          );
         }
         if (want('profile') || want('prefs')) {
           // Optional: an older backend has no /users/me, which must not fail the whole load.
@@ -347,7 +367,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () => ({
       status, user, profile, token, signedOutReason,
       accounts, categories, transactions, budgets, progress, planned, upcoming, safe, goals, rules,
-      forecast, subscriptions, preferences,
+      forecast, subscriptions, preferences, receivables, suggestions,
       loading, error,
       theme, setTheme, density, setDensity, privacy, setPrivacy,
       timeframe, setTimeframe,
@@ -355,7 +375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
     [
       status, user, profile, token, signedOutReason, accounts, categories, transactions, budgets, progress, planned, upcoming, safe,
-      goals, rules, forecast, subscriptions, preferences, loading, error, theme, setTheme, density,
+      goals, rules, forecast, subscriptions, preferences, receivables, suggestions, loading, error, theme, setTheme, density,
       setDensity, privacy, setPrivacy, timeframe, setTimeframe, signIn, signOut, adoptToken, refresh, toast,
     ],
   );
@@ -391,9 +411,9 @@ export function categoryColor(key: string, explicit?: string | null): string {
 
 // ------------------------------------------------------------------- routing
 
-export type Page = 'today' | 'activity' | 'import' | 'plan' | 'insights' | 'settings' | 'account' | 'admin';
+export type Page = 'today' | 'activity' | 'import' | 'plan' | 'insights' | 'settings' | 'account' | 'admin' | 'owed';
 
-const PAGES: Page[] = ['today', 'activity', 'import', 'plan', 'insights', 'settings', 'account', 'admin'];
+const PAGES: Page[] = ['today', 'activity', 'import', 'plan', 'insights', 'settings', 'account', 'admin', 'owed'];
 
 /** Pages that also answer on a real path, e.g. `/admin`; they are moved into the hash. */
 const PATH_PAGES: Page[] = ['admin'];

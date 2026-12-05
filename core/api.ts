@@ -35,11 +35,22 @@ import type {
   Profile,
   PublicConfig,
   QuickEntry,
+  Receivable,
+  ReceivableFilter,
+  ReceivableInput,
+  ReceivableList,
+  ReceivablePatch,
+  ReceivableSuggestion,
+  RepayInput,
+  RepayRule,
+  RepayRuleInput,
+  RepayRuleTest,
   Rule,
   RuleApplyResult,
   SafeToSpend,
   SearchParams,
   Session,
+  SettleInput,
   ShortcutToken,
   Statement,
   Subscriptions,
@@ -274,9 +285,16 @@ export function createApi(config: ApiConfig) {
     /** Natural-language entry; books it when `book` is true and nothing is missing. */
     quick: (token: string, text: string, book: boolean, accountId?: string | null) =>
       request<QuickEntry>('/api/transactions/quick', { token, body: { text, book, accountId: accountId ?? null } }),
+    /**
+     * `repay` books a receivable with the entry. Without it the server applies a matching
+     * repayment rule unless `applyRepayRules` is false.
+     */
     createTransaction: (
       token: string,
-      input: { amount: number; description?: string | null; categoryLabel?: string | null; date: string; userAccountId: string },
+      input: {
+        amount: number; description?: string | null; categoryLabel?: string | null; date: string; userAccountId: string;
+        repay?: RepayInput | null; applyRepayRules?: boolean;
+      },
     ) => request<Transaction>('/api/transactions/', { token, body: input }),
     updateTransaction: (
       token: string,
@@ -375,6 +393,33 @@ export function createApi(config: ApiConfig) {
       }),
     applyRules: (token: string, dryRun: boolean, from?: string, to?: string) =>
       request<RuleApplyResult>(`/api/rules/apply${qs({ dryRun, from, to })}`, { token, method: 'POST', body: {} }),
+
+    // ---- receivables (paid for someone)
+    receivables: (token: string, status: ReceivableFilter = 'open') =>
+      request<ReceivableList>(`/api/receivables${qs({ status })}`, { token }),
+    /** `amount` or `share` (0 < share ≤ 1); neither = whatever of the expense is not owed yet. */
+    createReceivable: (token: string, input: ReceivableInput) =>
+      request<Receivable>('/api/receivables', { token, body: input }),
+    updateReceivable: (token: string, id: string, patch: ReceivablePatch) =>
+      request<Receivable>(`/api/receivables/${id}`, { token, body: patch, method: 'PUT' }),
+    /** Also removes its settlements. */
+    deleteReceivable: (token: string, id: string) =>
+      request<void>(`/api/receivables/${id}`, { token, method: 'DELETE' }),
+    settleReceivables: (token: string, input: SettleInput) =>
+      request<unknown>('/api/receivables/settle', { token, body: input }),
+    undoSettlement: (token: string, settlementId: string) =>
+      request<void>(`/api/receivables/settlements/${settlementId}`, { token, method: 'DELETE' }),
+    receivableSuggestions: (token: string, days = 45) =>
+      request<ReceivableSuggestion[]>(`/api/receivables/suggestions${qs({ days })}`, { token }),
+    repayRules: (token: string) => request<RepayRule[]>('/api/receivables/rules', { token }),
+    createRepayRule: (token: string, input: RepayRuleInput) =>
+      request<RepayRule>('/api/receivables/rules', { token, body: input }),
+    updateRepayRule: (token: string, id: string, patch: Partial<RepayRuleInput>) =>
+      request<RepayRule>(`/api/receivables/rules/${id}`, { token, body: patch, method: 'PUT' }),
+    deleteRepayRule: (token: string, id: string) =>
+      request<void>(`/api/receivables/rules/${id}`, { token, method: 'DELETE' }),
+    testRepayRule: (token: string, description: string) =>
+      request<RepayRuleTest>(`/api/receivables/rules/test${qs({ description })}`, { token }),
 
     // ---- insights
     subscriptions: (token: string) => request<Subscriptions>('/api/insights/subscriptions', { token }),

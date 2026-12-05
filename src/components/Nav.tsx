@@ -30,7 +30,8 @@ const GEAR =
 const SHIELD = 'M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z';
 
 /** Which nav item a page belongs to. */
-export const sectionOf = (page: Page): Page => (page === 'import' ? 'activity' : page === 'account' ? 'today' : page);
+export const sectionOf = (page: Page): Page =>
+  page === 'import' ? 'activity' : page === 'account' ? 'today' : page === 'owed' ? 'plan' : page;
 
 export function Icon({ d, size = 18 }: { d: string; size?: number }) {
   return (
@@ -291,6 +292,7 @@ export function Palette({ initialText, onClose, onNewEntry }: { initialText?: st
       ['Insights', 'insights'],
       ['Statement', 'insights', { tab: 'statement' }],
       ['Import statement', 'import'],
+      ['Owed to me', 'owed'],
       ['Settings', 'settings'],
       ['Categories & rules', 'settings', { tab: 'categories' }],
       ['Export', 'settings', { tab: 'data' }],

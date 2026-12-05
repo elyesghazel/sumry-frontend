@@ -585,6 +585,33 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
 .imptext { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .impcat .input { padding: 5px 8px; font-size: 12.5px; }
 
+/* ---------------------------------------------------------- owed to me */
+
+.owed-total { margin-top: 2px; }
+.owed-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+.owed-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.owed-name { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+.owed-amt { color: var(--ink); font-size: 15px; }
+.owed-items { display: flex; flex-direction: column; }
+.owed-item { padding: 10px 0; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 6px; }
+.owed-item.done { color: var(--ink-2); }
+.owed-settlements { display: flex; flex-direction: column; gap: 2px; padding-left: 2px; }
+.owed-settlements .btn.sm { padding: 2px 8px; }
+.owed-actions { display: flex; gap: 8px; }
+.suggest { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--rule-strong); border-left: 2px solid var(--pos); border-radius: var(--r); background: var(--card); }
+.suggest-label { font-weight: 600; }
+.suggest-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.truncate-inline { overflow-wrap: anywhere; }
+.pick-list { display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: var(--r); }
+.pick { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--rule); cursor: pointer; min-height: 48px; min-width: 0; }
+.pick:last-child { border-bottom: 0; }
+.pick.on { background: var(--paper-2); }
+.pick input { margin: 0; accent-color: var(--ink); flex: 0 0 auto; }
+.pick .grow { display: flex; flex-direction: column; }
+.chip.big { border-color: var(--rule); }
+.owed-link { display: inline-block; margin-top: 4px; color: var(--ink-2); }
+.owed-link:hover strong { text-decoration: underline; }
+
 /* ----------------------------------------------------------------- plan */
 
 .occ { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--rule); min-width: 0; }
@@ -674,6 +701,12 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
   .palette { max-height: 80vh; }
   .palette-foot { display: none; }
   .bulkbar { top: 60px; }
+  .owed-grid { grid-template-columns: minmax(0, 1fr); }
+  .owed-actions .btn, .suggest-actions .btn, .owed-head .btn { min-height: 44px; padding: 10px 16px; }
+  .owed-actions .btn.primary { flex: 1; }
+  .suggest { flex-direction: column; align-items: stretch; }
+  .suggest-actions .btn.primary { flex: 1; }
+  .chip.big { padding: 9px 14px; font-size: 13.5px; }
 }
 .occ.later .occ-actions { opacity: 0.55; }
 .occ.later:hover .occ-actions { opacity: 1; }

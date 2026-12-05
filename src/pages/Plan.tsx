@@ -30,7 +30,7 @@ type View = 'list' | 'calendar';
 
 /** What's ahead: due items you act on, the plans behind them, subscriptions and pots. */
 export function Plan({ route }: { route: Route }) {
-  const { planned, upcoming, goals, budgets, progress, subscriptions, safe, token, refresh, toast } = useStore();
+  const { planned, upcoming, goals, budgets, progress, subscriptions, safe, token, refresh, toast, receivables } = useStore();
   const [view, setView] = useState<View>('list');
   const [plannedEditor, setPlannedEditor] = useState<Planned | null | undefined>(undefined);
   const [prefill, setPrefill] = useState<Partial<Planned> | null>(null);
@@ -111,6 +111,7 @@ export function Plan({ route }: { route: Route }) {
   return (
     <>
       <PageHead title="Plan" sub="What is coming, what it is for, and what you are saving toward.">
+        {receivables ? <a className="btn" href={href('owed')}>Owed to me{receivables.totalOpen > 0.005 ? ` · ${formatAmount(receivables.totalOpen)}` : ''}</a> : null}
         <button className="btn" onClick={() => setBudgetEditor(null)}>+ Budget</button>
         <button className="btn" onClick={() => setGoalEditor(null)}>+ Goal</button>
         <button className="btn primary" onClick={() => { setPrefill(null); setPlannedEditor(null); }}>+ Planned</button>
