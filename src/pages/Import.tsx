@@ -75,7 +75,9 @@ export function Import({ route }: { route: Route }) {
     for (const t of transactions) if (t.userAccountId) n.set(t.userAccountId, (n.get(t.userAccountId) ?? 0) + 1);
     return [...accounts].filter((a) => a.spending !== false).sort((a, b) => (n.get(b.id) ?? 0) - (n.get(a.id) ?? 0))[0]?.id;
   }, [accounts, transactions]);
-  const [accountId, setAccountId] = useState(route.params.get('account') ?? busiest ?? accounts[0]?.id ?? '');
+  const [picked, setAccountId] = useState(route.params.get('account') ?? '');
+  // The accounts can arrive after the first render (cold start), so the default is derived.
+  const accountId = accounts.some((a) => a.id === picked) ? picked : busiest ?? accounts[0]?.id ?? '';
   const [file, setFile] = useState<Picked | null>(null);
   const [paste, setPaste] = useState('');
   const [showPaste, setShowPaste] = useState(false);
@@ -353,7 +355,7 @@ export function Import({ route }: { route: Route }) {
 
           {bal ? (
             <section className={`check-card ${bal.ok ? 'ok' : 'off'}`}>
-              <div className="check-title">{bal.ok ? '✓ Balance check OK' : `Off by ${CURRENCY} ${formatAmount(bal.diff)}`}</div>
+              <div className="check-title">{bal.ok ? '✓ Balance check OK' : `Off by ${account?.currency ?? CURRENCY} ${formatAmount(Math.abs(bal.diff))}`}</div>
               <div className="check-math small num money">
                 <span>{formatAmount(bal.opening)}</span><span className="faint"> opening</span>
                 <span> + {formatAmount(bal.credits)}</span><span className="faint"> in</span>
