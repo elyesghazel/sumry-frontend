@@ -14,6 +14,11 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { ErrorLine, Field, Modal } from '../ui';
 
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const parseNum = (s: string) => Number.parseFloat(s.replace(/'/g, '').replace(',', '.'));
 
 /** Free-text person with the people already used as suggestions. */
@@ -107,6 +112,7 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
   const [amount, setAmount] = useState(total.toFixed(2));
   const [txId, setTxId] = useState<string>(presetTransactionId ?? '');
   const [note, setNote] = useState('');
+  const [date, setDate] = useState(todayIso);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const candidates = useMemo(() => candidatesFor(open, transactions, total), [open, transactions, total]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -122,6 +128,7 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
         transactionId: txId || null,
         allocations: single ? [{ receivableId: open[0].id, amount: cents(value) }] : open.map((r) => ({ receivableId: r.id })),
         note: note.trim() || null,
+        ...(txId ? {} : { date }),
       });
       toast(`Marked ${formatAmount(value)} as paid`);
       onDone();
@@ -172,6 +179,11 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
         ))}
       </div>
       {!candidates.length ? <p className="tiny faint">No incoming entry since the expense has money left to match.</p> : null}
+      {txId === '' ? (
+        <Field label="Paid on">
+          <input className="input" type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value || todayIso())} />
+        </Field>
+      ) : null}
       <Field label="Note (optional)">
         <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Cash at dinner" />
       </Field>

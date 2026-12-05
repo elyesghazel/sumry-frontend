@@ -539,6 +539,8 @@ export type SettleInput = {
   transactionId?: string | null;
   allocations: { receivableId: string; amount?: number }[];
   note?: string | null;
+  /** Settlement day when paid outside Sumry (default today); otherwise the incoming entry's date. */
+  date?: string | null;
 };
 
 /** An incoming payment that looks like it repays open receivables. */
