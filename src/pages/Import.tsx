@@ -59,7 +59,7 @@ const parseNum = (s: string) => Number.parseFloat(s.replace(/['\s]/g, '').replac
 
 const STATUS: Record<ImportStatus, { title: string; chip: string; tone: string }> = {
   new: { title: 'New', chip: 'New', tone: 'new' },
-  probable: { title: 'Probably this one — confirm', chip: 'Confirm', tone: 'probable' },
+  probable: { title: 'Probably this one — confirm', chip: 'Probable', tone: 'probable' },
   logged: { title: 'Already logged', chip: 'Logged', tone: 'logged' },
 };
 
@@ -650,7 +650,7 @@ function MatchRow({ r, status, compact }: { r: ImportRow; status: ImportStatus; 
 function MatchInfo({ r, group }: { r: ImportRow; group?: boolean }) {
   const parts: string[] = [];
   if (r.reason && !group) parts.push(r.reason);
-  if (r.diff != null && Math.abs(r.diff) >= 0.005) parts.push(`bank ${formatSigned(r.diff)} vs logged`);
+  if (r.diff != null && Math.abs(r.diff) >= 0.005) parts.push(`bank ${formatAmount(r.amount)} vs logged ${formatAmount(r.amount - r.diff)}`);
   return (
     <div className="small imp-why">
       {r.matchNote && !group ? <div>Matches <strong>{r.matchNote}</strong></div> : null}
