@@ -609,6 +609,7 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
 .pick input { margin: 0; accent-color: var(--ink); flex: 0 0 auto; }
 .pick .grow { display: flex; flex-direction: column; }
 .chip.big { border-color: var(--rule); }
+.repay-box { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
 .owed-link { display: inline-block; margin-top: 4px; color: var(--ink-2); }
 .owed-link:hover strong { text-decoration: underline; }
 

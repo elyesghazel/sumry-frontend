@@ -2,16 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   type Account,
   type Category,
+  type RepayInput,
   type Transaction,
+  cents,
   formatAmount,
   isTransfer,
   isoDay,
   planLimitOf,
+  repayQuick,
 } from '../../core';
 import { api } from '../api';
-import { useStore } from '../store';
-import { ErrorLine, Field, Modal, Switch } from '../ui';
+import { href, useStore } from '../store';
+import { ErrorLine, Field, Modal, Switch, Tag } from '../ui';
 import { PlanNotice } from './PlanNotice';
+import { PeopleChips, PersonInput } from './Receivables';
 
 const parseNum = (s: string) => Number.parseFloat(s.replace(/'/g, '').replace(',', '.'));
 
@@ -51,6 +55,14 @@ export function TransactionEditor({ editing, onClose, presetAccountId }: { editi
   const [ruleCategory, setRuleCategory] = useState<string | null>(null);
   const [categoryPicked, setCategoryPicked] = useState(Boolean(editing?.categoryLabel));
   const [modePicked, setModePicked] = useState(Boolean(editing));
+  // Paid for someone: who pays (part of) this expense back.
+  const [repayOn, setRepayOn] = useState(false);
+  const [repayPerson, setRepayPerson] = useState('');
+  const [repayAmount, setRepayAmount] = useState('');
+  /** The repayment rule that filled the section in; turning it off then skips rules on save. */
+  const [repayRule, setRepayRule] = useState<{ person: string; share: number } | null>(null);
+  const [repayTouched, setRepayTouched] = useState(false);
+  const existingReceivables = editing?.receivables ?? [];
 
   useEffect(() => {
     if (!token || mode === 'TRANSFER' || categoryPicked) return;
@@ -77,6 +89,33 @@ export function TransactionEditor({ editing, onClose, presetAccountId }: { editi
     return () => window.clearTimeout(timer);
   }, [note, accountId, token, mode, modePicked, categoryPicked]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A new expense whose note matches a repayment rule ("ALAA ISMAIL" → Mama) fills the
+  // section in, like category rules do. Older servers have no such endpoint; that is ignored.
+  useEffect(() => {
+    if (!token || editing || mode !== 'EXPENSE' || repayTouched) return;
+    const description = note.trim();
+    const timer = window.setTimeout(async () => {
+      let hit: { person: string; share: number } | null = null;
+      if (description) {
+        try {
+          const r = await api.testRepayRule(token, description);
+          if (r?.person) hit = { person: r.person, share: r.share ?? r.rule?.share ?? 1 };
+        } catch {
+          return;
+        }
+      }
+      setRepayRule(hit);
+      setRepayOn(Boolean(hit));
+      setRepayPerson(hit?.person ?? '');
+      setRepayAmount(hit && Number.isFinite(parseNum(amount)) ? cents(parseNum(amount) * hit.share).toFixed(2) : '');
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [note, token, mode, editing, repayTouched]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const v = parseNum(amount);
+    if (repayRule && !repayTouched && Number.isFinite(v)) setRepayAmount(cents(v * repayRule.share).toFixed(2));
+  }, [amount, repayRule, repayTouched]);
+
   const options = categories
     .filter((c) => c.categoryType === (mode === 'INCOME' ? 'INCOME' : 'EXPENSE'))
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -85,9 +124,17 @@ export function TransactionEditor({ editing, onClose, presetAccountId }: { editi
   const from = accounts.find((a) => a.id === fromId);
   const to = accounts.find((a) => a.id === toId);
   const crossCurrency = mode === 'TRANSFER' && from && to && from.currency !== to.currency;
+  const owedSoFar = existingReceivables.reduce((sum, r) => sum + r.amount, 0);
+  const repayValue = parseNum(repayAmount);
+  const repayActive = mode === 'EXPENSE' && repayOn;
+  const repayValid = !repayActive || (repayPerson.trim() !== '' && Number.isFinite(repayValue) && repayValue > 0 && repayValue <= value - owedSoFar + 0.005);
   const valid =
-    Number.isFinite(value) && value > 0 &&
+    Number.isFinite(value) && value > 0 && repayValid &&
     (mode === 'TRANSFER' ? fromId && toId && fromId !== toId : categoryLabel && accountId);
+  const quick = (how: 'half' | 'all') => {
+    setRepayTouched(true);
+    setRepayAmount(repayQuick(Math.max(0, value - owedSoFar), how).toFixed(2));
+  };
 
   const save = async () => {
     if (!valid || !token) return;
@@ -113,12 +160,19 @@ export function TransactionEditor({ editing, onClose, presetAccountId }: { editi
         else await api.createTransfer(token, payload);
       } else {
         const payload = { amount: value, description: note.trim() || null, categoryLabel, date: when.toISOString(), userAccountId: accountId };
+        const repay: RepayInput | null = repayActive ? { person: repayPerson.trim(), amount: cents(repayValue) } : null;
         if (editing && !editing.transferGroupId) {
           await api.updateTransaction(token, editing.id, payload);
+          if (repay) await api.createReceivable(token, { transactionId: editing.id, person: repay.person, amount: repay.amount });
         } else {
           // A transfer cannot become an ordinary entry in place; replace it.
           if (editing?.transferGroupId) await api.deleteTransfer(token, editing.transferGroupId);
-          await api.createTransaction(token, payload);
+          await api.createTransaction(token, {
+            ...payload,
+            ...(repay ? { repay } : {}),
+            // A rule filled the section in and it was switched off: don't let the server re-apply it.
+            ...(mode === 'EXPENSE' && !repayOn && repayRule ? { applyRepayRules: false } : {}),
+          });
         }
       }
       toast(editing ? 'Saved' : 'Booked');
@@ -227,6 +281,54 @@ export function TransactionEditor({ editing, onClose, presetAccountId }: { editi
       <Field label="Date" style={{ maxWidth: 200 }}>
         <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
+
+      {mode === 'EXPENSE' ? (
+        <div className="repay-box">
+          {existingReceivables.length ? (
+            <div className="small">
+              <div className="caption" style={{ marginBottom: 4 }}>Owed back</div>
+              {existingReceivables.map((r) => (
+                <div key={r.id} className="row-between">
+                  <span>{r.person}</span>
+                  <span className="num money">{formatAmount(r.amount)}{r.open > 0.005 && r.open < r.amount - 0.005 ? <span className="faint"> · {formatAmount(r.open)} open</span> : r.open <= 0.005 ? <> <Tag tone="pos">paid</Tag></> : null}</span>
+                </div>
+              ))}
+              <a className="link tiny" href={href('owed')} onClick={onClose}>Manage in Owed to me</a>
+            </div>
+          ) : null}
+          <Switch
+            checked={repayOn}
+            onChange={(on) => {
+              setRepayOn(on);
+              setRepayTouched(true);
+              if (on && !repayAmount && Number.isFinite(value)) setRepayAmount(repayQuick(Math.max(0, value - owedSoFar), 'all').toFixed(2));
+            }}
+            label={<span>{existingReceivables.length ? 'Someone else pays part back' : 'Paid for someone'}{repayRule && repayOn && !repayTouched ? <span className="faint"> · rule</span> : null}</span>}
+          />
+          {repayOn ? (
+            <>
+              <PeopleChips value={repayPerson} onPick={(p) => { setRepayPerson(p); setRepayTouched(true); }} />
+              <div className="field-row">
+                <Field label="Who pays it back" grow>
+                  <PersonInput value={repayPerson} onChange={(v) => { setRepayPerson(v); setRepayTouched(true); }} />
+                </Field>
+                <Field label="Amount" style={{ flex: '0 0 130px' }}>
+                  <input className="input lg num" inputMode="decimal" placeholder="0.00" value={repayAmount} onChange={(e) => { setRepayAmount(e.target.value); setRepayTouched(true); }} />
+                </Field>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <button type="button" className="btn" onClick={() => quick('half')} disabled={!Number.isFinite(value)}>Half</button>
+                <button type="button" className="btn" onClick={() => quick('all')} disabled={!Number.isFinite(value)}>All</button>
+                <span className="tiny faint grow">
+                  {Number.isFinite(value) && Number.isFinite(repayValue) && repayValue > 0 && repayValue <= value - owedSoFar + 0.005
+                    ? `Your share: ${formatAmount(value - owedSoFar - repayValue)}`
+                    : Number.isFinite(repayValue) && repayValue > value - owedSoFar + 0.005 ? <span className="neg">More than the expense</span> : ''}
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
 
       <ErrorLine>{error}</ErrorLine>
     </Modal>
