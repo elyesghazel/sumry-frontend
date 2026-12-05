@@ -81,10 +81,10 @@ export function TxList({ transactions, grouped = false, showAccount = true, show
                   <div className="truncate">{tx.description ? maskIbansIn(tx.description) : cat ?? 'Entry'}</div>
                   <div className="tiny faint truncate">
                     {cat ? cat : <span className="tag accent" style={{ padding: '0 6px' }}>uncategorised</span>}
+                    {owed ? <> · <span className={`owed-mark ${owed.open ? '' : 'done'}`}>{owed.text}</span></> : null}
                     {!grouped ? ` · ${formatDayHeading(d0)}` : ''}
                     {showAccount ? <span className="show-sm"> · {acct}</span> : null}
                     {time ? ` · ${time}` : ''}
-                    {owed ? <> · <span className={`owed-mark ${owed.open ? '' : 'done'}`}>{owed.text}</span></> : null}
                   </div>
                 </div>
                 {showAccount ? <span className="txacct faint small truncate hide-sm">{acct}</span> : null}
