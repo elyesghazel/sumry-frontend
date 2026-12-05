@@ -17,6 +17,7 @@ import {
   blockedBy,
   cents,
   effectiveStatus,
+  rowStatus,
   formatAmount,
   formatShortDate,
   formatSigned,
@@ -583,6 +584,11 @@ function NewRow({ r, c, categories, verdict, defaults, setChoice }: {
             disabled={!c.include}
           />
           {fx ? <div className="tiny muted">{fx}</div> : null}
+          {c.verdict === 'rejected' && rowStatus(r) !== 'new' ? (
+            <button type="button" className="link tiny" style={{ alignSelf: 'flex-start' }} onClick={() => setChoice(r.line, { verdict: 'pending', include: false })}>
+              Not a match for {r.matchNote ?? 'the logged entry'} · undo
+            </button>
+          ) : null}
           {verdict && verdict.verdict !== 'new' ? <div className="tiny faint">{verdict.reason}</div> : null}
         </div>
         <Amount r={r} />
