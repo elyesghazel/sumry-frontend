@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { type Transaction, CURRENCY, baseOf, formatAmount, formatSigned, formatDayHeading, formatTime, isTransfer, maskIbansIn, signOf, startOfDay } from '../../core';
+import { type Transaction, CURRENCY, baseOf, formatAmount, formatSigned, formatDayHeading, formatTime, isTransfer, maskIbansIn, owedMarker, signOf, startOfDay } from '../../core';
 import { categoryColor, cssVar, useStore } from '../store';
 import { Empty, Swatch } from '../ui';
 
@@ -62,6 +62,7 @@ export function TxList({ transactions, grouped = false, showAccount = true, show
             const d0 = new Date(tx.date);
             const time = tx.date.length > 10 && (d0.getHours() || d0.getMinutes()) ? formatTime(d0) : '';
             const isSel = selected?.has(tx.id) ?? false;
+            const owed = owedMarker(tx);
             return (
               <div key={tx.id} className={`txrow ${onOpen ? 'click' : ''} ${isSel ? 'sel' : ''}`} onClick={() => onOpen?.(tx)}>
                 {onToggle ? (
@@ -83,6 +84,7 @@ export function TxList({ transactions, grouped = false, showAccount = true, show
                     {!grouped ? ` · ${formatDayHeading(d0)}` : ''}
                     {showAccount ? <span className="show-sm"> · {acct}</span> : null}
                     {time ? ` · ${time}` : ''}
+                    {owed ? <> · <span className={`owed-mark ${owed.open ? '' : 'done'}`}>{owed.text}</span></> : null}
                   </div>
                 </div>
                 {showAccount ? <span className="txacct faint small truncate hide-sm">{acct}</span> : null}

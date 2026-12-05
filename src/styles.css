@@ -609,6 +609,8 @@ a.panel.block-link:hover { border-color: var(--rule-strong); }
 .pick input { margin: 0; accent-color: var(--ink); flex: 0 0 auto; }
 .pick .grow { display: flex; flex-direction: column; }
 .chip.big { border-color: var(--rule); }
+.owed-mark { color: var(--ink-2); }
+.owed-mark.done { color: var(--ink-3); }
 .repay-rule { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .repay-rule-main { display: flex; flex-direction: column; text-align: left; gap: 2px; min-width: 0; padding: 2px 0; }
 .danger-text { color: var(--neg); }
