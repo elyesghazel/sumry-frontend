@@ -21,12 +21,14 @@ import { Empty, ErrorLine, Field, Modal, Section, Segmented, Swatch, Switch, Tag
 import { PageHead } from '../components/Nav';
 import { AccountEditor, CategoryEditor, CategorySelect } from '../components/Editor';
 import { PlanNotice } from '../components/PlanNotice';
+import { RepayRules } from '../components/RepayRules';
 import { LegalLinks, Markdown, usePremiumDetails } from '../legal';
 
-type Tab = 'accounts' | 'categories' | 'data' | 'shortcuts' | 'look' | 'security' | 'plan';
+type Tab = 'accounts' | 'categories' | 'repay' | 'data' | 'shortcuts' | 'look' | 'security' | 'plan';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'categories', label: 'Categories & rules' },
+  { key: 'repay', label: 'Repayment rules' },
   { key: 'data', label: 'Import & export' },
   { key: 'shortcuts', label: 'Shortcuts' },
   { key: 'look', label: 'Look & privacy' },
@@ -48,6 +50,7 @@ export function Settings({ route }: { route: Route }) {
       <div className="tabs-row"><Segmented options={tabs} value={tab} onChange={(t) => navigate('settings', { tab: t })} /></div>
       {tab === 'accounts' ? <Accounts /> : null}
       {tab === 'categories' ? <CategoriesAndRules /> : null}
+      {tab === 'repay' ? <RepayRules /> : null}
       {tab === 'data' ? <Data /> : null}
       {tab === 'shortcuts' ? <Shortcuts /> : null}
       {tab === 'look' ? <Look /> : null}
