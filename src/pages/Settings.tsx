@@ -28,7 +28,7 @@ type Tab = 'accounts' | 'categories' | 'repay' | 'data' | 'shortcuts' | 'look' |
 const TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'categories', label: 'Categories & rules' },
-  { key: 'repay', label: 'Repayment rules' },
+  { key: 'repay', label: 'Repayments' },
   { key: 'data', label: 'Import & export' },
   { key: 'shortcuts', label: 'Shortcuts' },
   { key: 'look', label: 'Look & privacy' },
