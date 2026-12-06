@@ -502,6 +502,11 @@ export type ReceivableSettlement = {
   amount: number;
   date: string;
   note: string | null;
+  /** True when "Mark paid" booked the incoming money itself; undo takes it back out. Missing on older servers. */
+  booked?: boolean;
+  /** The incoming entry's account and category; null without one. */
+  accountName?: string | null;
+  categoryLabel?: string | null;
 };
 
 export type Receivable = {
@@ -539,12 +544,26 @@ export type ReceivableInput = { transactionId: string; person: string; amount?: 
 export type ReceivablePatch = { person?: string; amount?: number; note?: string | null };
 
 export type SettleInput = {
-  /** The incoming transaction that paid it; leave out for "settled outside Sumry". */
+  /**
+   * The incoming transaction that paid it. Leave out with `deposit` to book the money now;
+   * leave out without it for "forgiven / outside Sumry" (nothing is booked).
+   */
   transactionId?: string | null;
   allocations: { receivableId: string; amount?: number }[];
   note?: string | null;
   /** Settlement day when paid outside Sumry (default today); otherwise the incoming entry's date. */
   date?: string | null;
+  /** Books the repaid money as income on this account (not counted as income) and settles against it. */
+  deposit?: SettleDeposit | null;
+};
+
+export type SettleDeposit = {
+  accountId: string;
+  /** An income category; leave out and the server picks (the last repayment's, else a "Rückzahlung"-like one). */
+  categoryLabel?: string | null;
+  /** YYYY-MM-DD; default today. */
+  date?: string | null;
+  description?: string | null;
 };
 
 /** The bank names a person pays from ("bargellesi claudia"), learnt from settlements or set by hand. */

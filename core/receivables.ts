@@ -1,4 +1,4 @@
-import type { Receivable, ReceivableList, RepayRule, Transaction } from './types';
+import type { Account, Receivable, ReceivableList, RepayRule, SettleInput, Transaction } from './types';
 import { formatAmount } from './format';
 
 /**
@@ -86,3 +86,58 @@ export const expectedBack = (list?: ReceivableList | null): number =>
 
 /** "100%", "50%", "33%": a rule's share for a list. */
 export const shareLabel = (share: number): string => (share >= 0.999 ? 'all' : `${Math.round(share * 100)}%`);
+
+/**
+ * Where the money of a "Mark paid" went: booked now on an account (the default), an incoming
+ * entry already in Sumry, or nowhere (forgiven, not received).
+ */
+export type SettleWhere =
+  | { kind: 'account'; accountId: string; categoryLabel?: string | null; date?: string | null }
+  | { kind: 'entry'; transactionId: string }
+  | { kind: 'forgiven'; date?: string | null };
+
+/**
+ * The POST /api/receivables/settle body for "Mark paid" / "All paid". `amount` is used only
+ * for a single open receivable (a partial payment); several are always settled in full.
+ */
+export function settleInput(items: Receivable[], where: SettleWhere, opts: { amount?: number | null; note?: string | null } = {}): SettleInput {
+  const open = items.filter((r) => (r.open ?? 0) > 0.005);
+  const single = open.length === 1;
+  const amount = opts.amount;
+  const allocations = single && amount != null && Number.isFinite(amount)
+    ? [{ receivableId: open[0].id, amount: cents(amount) }]
+    : open.map((r) => ({ receivableId: r.id }));
+  const note = opts.note?.trim() || null;
+  switch (where.kind) {
+    case 'account': {
+      const label = where.categoryLabel?.trim();
+      return {
+        allocations,
+        note,
+        deposit: { accountId: where.accountId, ...(label ? { categoryLabel: label } : {}), ...(where.date ? { date: where.date } : {}) },
+      };
+    }
+    case 'entry':
+      return { transactionId: where.transactionId, allocations, note };
+    case 'forgiven':
+      return { transactionId: null, allocations, note, ...(where.date ? { date: where.date } : {}) };
+  }
+}
+
+/**
+ * The account repaid money most likely arrived on: the expense's own account when it is still
+ * there, else the first account in the same currency, else the first account.
+ */
+export function defaultDepositAccount(items: Receivable[], accounts: Pick<Account, 'id' | 'currency'>[]): string | null {
+  const tx = items.find((r) => r.transaction?.accountId)?.transaction;
+  if (tx?.accountId && accounts.some((a) => a.id === tx.accountId)) return tx.accountId;
+  const currency = tx?.currency?.toUpperCase();
+  return (currency && accounts.find((a) => a.currency?.toUpperCase() === currency)?.id) || accounts[0]?.id || null;
+}
+
+/** "PostFinance · Rückzahlung": where the server booked a deposit settle, from its answer. Null when nothing was booked. */
+export function bookedInto(result: Receivable[]): string | null {
+  const s = result.flatMap((r) => r.settlements ?? []).filter((x) => x.booked).at(-1);
+  if (!s) return null;
+  return [s.accountName, s.categoryLabel].filter(Boolean).join(' · ') || null;
+}

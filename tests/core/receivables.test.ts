@@ -7,6 +7,9 @@ import {
   knownPeople,
   owedMarker,
   repayQuick,
+  bookedInto,
+  defaultDepositAccount,
+  settleInput,
   shareLabel,
   type FetchLike,
   type Receivable,
@@ -112,5 +115,52 @@ describe('receivables api', () => {
     const { api, calls } = fakeApi({});
     await api.createTransaction('tok', { amount: 146, description: 'AS Moto Sport', categoryLabel: 'Moto', date: '2026-12-04T12:00:00Z', userAccountId: 'a1', repay: { person: 'Levin', share: 1 } });
     expect(JSON.parse(calls[0].body!).repay).toEqual({ person: 'Levin', share: 1 });
+  });
+});
+
+describe('mark paid request', () => {
+  const two = [rec({ id: 'r1', open: 146 }), rec({ id: 'r2', open: 20, transaction: { ...rec().transaction!, id: 't2', accountId: 'a2' } })];
+
+  it('books a single partial payment on the chosen account, letting the server pick the category', () => {
+    expect(settleInput([rec()], { kind: 'account', accountId: 'a1', categoryLabel: '  ', date: '2026-12-06' }, { amount: 100.004 })).toEqual({
+      allocations: [{ receivableId: 'r1', amount: 100 }],
+      note: null,
+      deposit: { accountId: 'a1', date: '2026-12-06' },
+    });
+  });
+
+  it('sends a picked category and settles all open items in full for All paid', () => {
+    const settled = rec({ id: 'r3', open: 0, status: 'SETTLED' });
+    expect(settleInput([...two, settled], { kind: 'account', accountId: 'a1', categoryLabel: 'Rückzahlung' }, { amount: 5, note: ' TWINT ' })).toEqual({
+      allocations: [{ receivableId: 'r1' }, { receivableId: 'r2' }],
+      note: 'TWINT',
+      deposit: { accountId: 'a1', categoryLabel: 'Rückzahlung' },
+    });
+  });
+
+  it('uses an existing incoming entry without booking anything', () => {
+    const body = settleInput([rec()], { kind: 'entry', transactionId: 'in1' });
+    expect(body).toEqual({ transactionId: 'in1', allocations: [{ receivableId: 'r1' }], note: null });
+    expect(body).not.toHaveProperty('deposit');
+  });
+
+  it('books nothing when forgiven', () => {
+    const body = settleInput([rec()], { kind: 'forgiven', date: '2026-12-01' }, { amount: 146 });
+    expect(body).toEqual({ transactionId: null, allocations: [{ receivableId: 'r1', amount: 146 }], note: null, date: '2026-12-01' });
+    expect(body).not.toHaveProperty('deposit');
+  });
+
+  it('defaults the deposit account to the expense account, else the same currency', () => {
+    expect(defaultDepositAccount([rec()], [{ id: 'a0', currency: 'CHF' }, { id: 'a1', currency: 'CHF' }])).toBe('a1');
+    const eur = rec({ transaction: { ...rec().transaction!, accountId: 'gone', currency: 'EUR' } });
+    expect(defaultDepositAccount([eur], [{ id: 'a0', currency: 'CHF' }, { id: 'a9', currency: 'eur' }])).toBe('a9');
+    expect(defaultDepositAccount([rec({ transaction: null })], [{ id: 'a0', currency: 'CHF' }])).toBe('a0');
+    expect(defaultDepositAccount([rec()], [])).toBeNull();
+  });
+
+  it('reads back where the server booked it', () => {
+    const answer = rec({ settlements: [{ id: 's1', transactionId: 'in1', amount: 146, date: '2026-12-06', note: null, booked: true, accountName: 'PostFinance', categoryLabel: 'Rückzahlung' }] });
+    expect(bookedInto([answer])).toBe('PostFinance · Rückzahlung');
+    expect(bookedInto([rec({ settlements: [{ id: 's1', transactionId: null, amount: 1, date: '2026-12-06', note: null }] })])).toBeNull();
   });
 });
