@@ -2,14 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   type Receivable,
   type ReceivableSuggestion,
+  type SettleWhere,
   type Transaction,
   ApiError,
+  bookedInto,
   cents,
+  defaultDepositAccount,
   formatAmount,
   formatShortDate,
   knownPeople,
   maskIbansIn,
   personKey,
+  settleInput,
 } from '../../core';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -102,36 +106,53 @@ function candidatesFor(items: Receivable[], transactions: Transaction[], total: 
 }
 
 /**
- * Mark one receivable (or all of a person's) as paid: by an incoming entry, or outside
- * Sumry (cash handed over, forgiven).
+ * Mark one receivable (or all of a person's) as paid. "Where did the money arrive?": booked
+ * now on an account (default; it raises the balance but is not income), an incoming entry
+ * already in Sumry, or forgiven / not received (nothing is booked).
  */
 export function SettleModal({ items, onClose, onDone, presetTransactionId }: { items: Receivable[]; onClose: () => void; onDone: () => void; presetTransactionId?: string | null }) {
-  const { token, transactions, toast } = useStore();
+  const { token, transactions, accounts, categories, toast } = useStore();
   const open = items.filter((r) => r.open > 0.005);
   const total = cents(open.reduce((s, r) => s + r.open, 0));
   const single = open.length === 1;
+  const currency = open.find((r) => r.transaction?.currency)?.transaction?.currency?.toUpperCase() ?? null;
+  const targets = useMemo(
+    () => accounts.filter((a) => !currency || a.currency?.toUpperCase() === currency),
+    [accounts, currency],
+  );
+  const incomeCategories = useMemo(
+    () => categories.filter((c) => c.categoryType === 'INCOME' && c.isActive !== false).sort((a, b) => a.label.localeCompare(b.label)),
+    [categories],
+  );
   const [amount, setAmount] = useState(total.toFixed(2));
+  const [mode, setMode] = useState<'account' | 'entry' | 'forgiven'>(presetTransactionId ? 'entry' : 'account');
   const [txId, setTxId] = useState<string>(presetTransactionId ?? '');
+  const [accountId, setAccountId] = useState<string>(() => defaultDepositAccount(open, targets) ?? '');
+  const [categoryLabel, setCategoryLabel] = useState('');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(todayIso);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const candidates = useMemo(() => candidatesFor(open, transactions, total), [open, transactions, total]); // eslint-disable-line react-hooks/exhaustive-deps
   const value = single ? parseNum(amount) : total;
-  const picked = candidates.find((c) => c.t.id === txId);
-  const valid = Number.isFinite(value) && value > 0 && value <= total + 0.005 && (!picked || value <= picked.left + 0.005);
+  const picked = mode === 'entry' ? candidates.find((c) => c.t.id === txId) : undefined;
+  const valid = Number.isFinite(value) && value > 0 && value <= total + 0.005
+    && (mode !== 'entry' || (!!picked && value <= picked.left + 0.005))
+    && (mode !== 'account' || !!accountId);
+
+  const where = (): SettleWhere =>
+    mode === 'account' ? { kind: 'account', accountId, categoryLabel, date }
+      : mode === 'entry' ? { kind: 'entry', transactionId: txId }
+        : { kind: 'forgiven', date };
 
   const submit = async () => {
     if (!token || !valid) return;
     setBusy(true); setError(null);
     try {
-      await api.settleReceivables(token, {
-        transactionId: txId || null,
-        allocations: single ? [{ receivableId: open[0].id, amount: cents(value) }] : open.map((r) => ({ receivableId: r.id })),
-        note: note.trim() || null,
-        ...(txId ? {} : { date }),
-      });
-      toast(`Marked ${formatAmount(value)} as paid`);
+      const result = await api.settleReceivables(token, settleInput(open, where(), { amount: single ? value : null, note }));
+      const into = bookedInto(result);
+      if (mode === 'account' && !into) toast('Marked paid, but this server booked no money. Update the backend, then undo and redo it');
+      else toast(into ? `Booked +${formatAmount(value)} on ${into}` : mode === 'forgiven' ? `Marked ${formatAmount(value)} as forgiven` : `Marked ${formatAmount(value)} as paid`);
       onDone();
       onClose();
     } catch (e) {
@@ -142,6 +163,7 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
   };
 
   const person = open[0]?.person ?? items[0]?.person ?? '';
+  const cta = mode === 'forgiven' ? 'Book nothing' : `Mark ${Number.isFinite(value) ? formatAmount(value) : ''} paid`;
   return (
     <Modal
       title={single ? `${person} paid back` : `${person} paid it all back`}
@@ -149,7 +171,7 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
       footer={<>
         <span className="grow" />
         <button className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" onClick={submit} disabled={busy || !valid}>{busy ? 'Saving…' : `Mark ${Number.isFinite(value) ? formatAmount(value) : ''} paid`}</button>
+        <button className="btn primary" onClick={submit} disabled={busy || !valid}>{busy ? 'Saving…' : cta}</button>
       </>}
     >
       {single ? (
@@ -159,35 +181,58 @@ export function SettleModal({ items, onClose, onDone, presetTransactionId }: { i
       ) : (
         <p className="small muted">{open.length} items, <span className="num money">{formatAmount(total)}</span> in total.</p>
       )}
-      <div className="caption">Paid with</div>
+      <div className="caption">Where did the money arrive?</div>
       <div className="pick-list" role="radiogroup">
-        <label className={`pick ${txId === '' ? 'on' : ''}`}>
-          <input type="radio" name="paid-with" checked={txId === ''} onChange={() => setTxId('')} />
+        <label className={`pick ${mode === 'account' ? 'on' : ''}`}>
+          <input type="radio" name="paid-with" checked={mode === 'account'} onChange={() => setMode('account')} />
           <span className="grow">
-            <span>Outside Sumry</span>
-            <span className="tiny faint">Cash, forgiven, or not booked here</span>
+            <span>On an account</span>
+            <span className="tiny faint">Books it now. The balance goes up, it doesn't count as income</span>
           </span>
         </label>
         {candidates.map(({ t, left }) => (
-          <label key={t.id} className={`pick ${txId === t.id ? 'on' : ''}`}>
-            <input type="radio" name="paid-with" checked={txId === t.id} onChange={() => setTxId(t.id)} />
+          <label key={t.id} className={`pick ${mode === 'entry' && txId === t.id ? 'on' : ''}`}>
+            <input type="radio" name="paid-with" checked={mode === 'entry' && txId === t.id} onChange={() => { setMode('entry'); setTxId(t.id); }} />
             <span className="grow" style={{ minWidth: 0 }}>
               <span className="truncate" style={{ display: 'block' }}>{t.description ? maskIbansIn(t.description) : t.categoryLabel ?? 'Incoming'}</span>
-              <span className="tiny faint">{formatShortDate(t.date)}{Math.abs(left - t.amount) > 0.005 ? ` · ${formatAmount(left)} unused` : ''}</span>
+              <span className="tiny faint">Already booked · {formatShortDate(t.date)}{Math.abs(left - t.amount) > 0.005 ? ` · ${formatAmount(left)} unused` : ''}</span>
             </span>
             <span className="num money pos">+{formatAmount(t.amount)}</span>
           </label>
         ))}
       </div>
-      {!candidates.length ? <p className="tiny faint">No incoming entry since the expense has money left to match.</p> : null}
-      {txId === '' ? (
-        <Field label="Paid on">
+      {mode === 'account' ? (
+        <>
+          <Field label="Account">
+            <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              {!accountId ? <option value="">Choose an account</option> : null}
+              {targets.map((a) => <option key={a.id} value={a.id}>{a.accountName}</option>)}
+            </select>
+          </Field>
+          <Field label="Income category">
+            <select className="input" value={categoryLabel} onChange={(e) => setCategoryLabel(e.target.value)}>
+              <option value="">Let Sumry pick</option>
+              {incomeCategories.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
+            </select>
+          </Field>
+        </>
+      ) : null}
+      {mode !== 'entry' ? (
+        <Field label={mode === 'account' ? 'Arrived on' : 'Settled on'}>
           <input className="input" type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value || todayIso())} />
         </Field>
       ) : null}
       <Field label="Note (optional)">
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Cash at dinner" />
+        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === 'forgiven' ? 'Birthday, let it go' : 'TWINT'} />
       </Field>
+      <button
+        type="button"
+        className={`btn ${mode === 'forgiven' ? '' : 'ghost'} settle-forgive`}
+        aria-pressed={mode === 'forgiven'}
+        onClick={() => setMode(mode === 'forgiven' ? 'account' : 'forgiven')}
+      >
+        {mode === 'forgiven' ? '✓ Forgiven / not received - book nothing' : 'Forgiven / not received - book nothing'}
+      </button>
       <ErrorLine>{error}</ErrorLine>
     </Modal>
   );

@@ -3,6 +3,7 @@ import {
   type Receivable,
   type ReceivableFilter,
   type ReceivableList,
+  type ReceivableSettlement,
   ApiError,
   CURRENCY,
   formatAmount,
@@ -59,11 +60,12 @@ export function Owed({ route }: { route: Route }) {
   const shown = suggestions.filter((s) => !snoozed.has(`repay:${s.transactionId}`));
   const totalOpen = list?.totalOpen ?? groups.reduce((s, g) => s + g.open, 0);
 
-  const undo = async (settlementId: string) => {
+  const undo = async (s: ReceivableSettlement) => {
     if (!token) return;
+    if (s.booked && !window.confirm(`Undo this? The ${formatAmount(s.amount)} booked${s.accountName ? ` on ${s.accountName}` : ''} is taken out again.`)) return;
     try {
-      await api.undoSettlement(token, settlementId);
-      toast('Settlement undone');
+      await api.undoSettlement(token, s.id);
+      toast(s.booked ? 'Settlement and booking undone' : 'Settlement undone');
       await changed();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not undo');
@@ -159,8 +161,8 @@ export function Owed({ route }: { route: Route }) {
                             const by = s.transactionId ? txById.get(s.transactionId) : null;
                             return (
                               <div key={s.id} className="row-between tiny">
-                                <span className="faint truncate">↳ {formatAmount(s.amount)} · {formatShortDate(s.date)} · {by?.description ? maskIbansIn(by.description) : s.transactionId ? 'incoming entry' : s.note || 'outside Sumry'}</span>
-                                <button className="btn sm ghost" onClick={() => undo(s.id)}>Undo</button>
+                                <span className="faint truncate">↳ {formatAmount(s.amount)} · {formatShortDate(s.date)} · {s.booked ? `booked on ${s.accountName ?? 'an account'}` : by?.description ? maskIbansIn(by.description) : s.transactionId ? 'incoming entry' : s.note || 'outside Sumry'}</span>
+                                <button className="btn sm ghost" onClick={() => undo(s)}>Undo</button>
                               </div>
                             );
                           })}
