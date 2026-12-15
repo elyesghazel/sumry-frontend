@@ -16,13 +16,16 @@ import { href, navigate, useStore, type Page } from '../store';
 import { Tag } from '../ui';
 import { UpgradeEntry } from './Upgrade';
 
-/** The five places. Account detail and Import live under them. */
+/** The places in the sidebar. Account detail and Import live under them. */
 export const NAV: { key: Page; label: string; key2: string; icon: string }[] = [
   { key: 'today', label: 'Today', key2: 'T', icon: 'M4 11 12 4l8 7v9h-5v-6H9v6H4z' },
   { key: 'activity', label: 'Activity', key2: 'A', icon: 'M4 6h16M4 12h16M4 18h10' },
   { key: 'plan', label: 'Plan', key2: 'P', icon: 'M8 3v3M16 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z' },
+  { key: 'subscriptions', label: 'Subscriptions', key2: 'S', icon: 'M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5' },
   { key: 'insights', label: 'Insights', key2: 'I', icon: 'M5 20V10M12 20V4M19 20v-7' },
 ];
+
+const navItem = (key: Page) => NAV.find((n) => n.key === key)!;
 
 const GEAR =
   'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.4.9a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.5a7 7 0 0 0-2 1.2l-2.4-.9-2 3.5 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.5 2.4-.9a7 7 0 0 0 2 1.2L10 21h4l.5-2.5a7 7 0 0 0 2-1.2l2.4.9 2-3.5-2-1.5c.1-.4.1-.8.1-1.2z';
@@ -72,7 +75,7 @@ export function Sidebar({ page, accountId }: { page: Page; accountId?: string | 
       <nav className="side-nav">
         <a href={href('settings')} aria-current={page === 'settings' ? 'page' : undefined}>
           <span className="row" style={{ gap: 9 }}><Icon d={GEAR} size={16} />Settings</span>
-          <span className="kbd">G S</span>
+          <span className="kbd">G ,</span>
         </a>
         {isAdmin(profile) ? (
           <a href={href('admin')} aria-current={page === 'admin' ? 'page' : undefined}>
@@ -102,9 +105,9 @@ export function MobileTop({ onPalette }: { onPalette: () => void }) {
   );
 }
 
-/** Phone tab bar: Today, Activity, +, Plan, Insights. */
+/** Phone tab bar: Today, Activity, +, Plan, Insights. Subscriptions sits under Plan here. */
 export function BottomTabs({ page, onAdd }: { page: Page; onAdd: () => void }) {
-  const section = sectionOf(page);
+  const section = page === 'subscriptions' ? 'plan' : sectionOf(page);
   const tab = (n: (typeof NAV)[number]) => (
     <a key={n.key} href={href(n.key)} aria-current={section === n.key ? 'page' : undefined}>
       <Icon d={n.icon} size={20} />
@@ -113,11 +116,11 @@ export function BottomTabs({ page, onAdd }: { page: Page; onAdd: () => void }) {
   );
   return (
     <nav className="tabs" aria-label="Sections">
-      {tab(NAV[0])}
-      {tab(NAV[1])}
+      {tab(navItem('today'))}
+      {tab(navItem('activity'))}
       <button className="fab" onClick={onAdd} aria-label="Add">＋</button>
-      {tab(NAV[2])}
-      {tab(NAV[3])}
+      {tab(navItem('plan'))}
+      {tab(navItem('insights'))}
     </nav>
   );
 }
@@ -180,7 +183,7 @@ export function useGoKeys(openPalette: () => void) {
       }
       if (armed && Date.now() - armed < 1200) {
         armed = 0;
-        const target: Record<string, Page> = { t: 'today', a: 'activity', p: 'plan', i: 'insights', s: 'settings' };
+        const target: Record<string, Page> = { t: 'today', a: 'activity', p: 'plan', s: 'subscriptions', i: 'insights', ',': 'settings' };
         if (target[k]) {
           e.preventDefault();
           navigate(target[k]);
@@ -289,6 +292,7 @@ export function Palette({ initialText, onClose, onNewEntry }: { initialText?: st
       ['Today', 'today'],
       ['Activity', 'activity'],
       ['Plan', 'plan'],
+      ['Subscriptions', 'subscriptions'],
       ['Insights', 'insights'],
       ['Statement', 'insights', { tab: 'statement' }],
       ['Import statement', 'import'],
@@ -397,7 +401,7 @@ export function Palette({ initialText, onClose, onNewEntry }: { initialText?: st
         <div className="palette-foot tiny faint">
           <span><span className="kbd">↑</span> <span className="kbd">↓</span> move</span>
           <span><span className="kbd">Enter</span> run</span>
-          <span><span className="kbd">G</span> then <span className="kbd">T</span>/<span className="kbd">A</span>/<span className="kbd">P</span>/<span className="kbd">I</span> jump</span>
+          <span><span className="kbd">G</span> then <span className="kbd">T</span>/<span className="kbd">A</span>/<span className="kbd">P</span>/<span className="kbd">S</span>/<span className="kbd">I</span> jump</span>
           <span className="grow" />
           <span>{CURRENCY}</span>
         </div>

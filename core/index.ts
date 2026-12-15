@@ -13,5 +13,6 @@ export * from './iban';
 export * from './importing';
 export * from './receivables';
 export * from './plan';
+export * from './subscriptions';
 export * from './admin';
 export * from './markdown';

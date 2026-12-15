@@ -5,6 +5,7 @@ import { Today } from './pages/Today';
 import { Activity } from './pages/Activity';
 import { Import } from './pages/Import';
 import { Plan } from './pages/Plan';
+import { Subscriptions } from './pages/Subscriptions';
 import { Insights } from './pages/Insights';
 import { Settings } from './pages/Settings';
 import { AccountDetail } from './pages/AccountDetail';
@@ -69,6 +70,7 @@ function Shell() {
             {route.page === 'activity' ? <Activity route={route} /> : null}
             {route.page === 'import' ? <Import route={route} /> : null}
             {route.page === 'plan' ? <Plan route={route} /> : null}
+            {route.page === 'subscriptions' ? <Subscriptions /> : null}
             {route.page === 'insights' ? <Insights route={route} /> : null}
             {route.page === 'settings' ? <Settings route={route} /> : null}
             {route.page === 'account' ? <AccountDetail route={route} /> : null}

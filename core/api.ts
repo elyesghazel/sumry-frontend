@@ -9,6 +9,7 @@ import type {
   Cashflow,
   Category,
   CategoryType,
+  DismissedSubscription,
   ExportParams,
   Forecast,
   Frequency,
@@ -427,6 +428,12 @@ export function createApi(config: ApiConfig) {
 
     // ---- insights
     subscriptions: (token: string) => request<Subscriptions>('/api/insights/subscriptions', { token }),
+    /** "Not a subscription": hides the payee from detection. 201 when new, 200 when it already was. */
+    dismissSubscription: (token: string, key: string) =>
+      request<DismissedSubscription>('/api/insights/subscriptions/dismissed', { token, body: { key } }),
+    /** Undoes a dismissal; the payee is detected again. */
+    undismissSubscription: (token: string, key: string) =>
+      request<void>(`/api/insights/subscriptions/dismissed${qs({ key })}`, { token, method: 'DELETE' }),
     forecast: (token: string, date?: string) => request<Forecast>(`/api/insights/forecast${qs({ date })}`, { token }),
     fx: (token: string, base = 'CHF') => request<FxRates>(`/api/fx${qs({ base })}`, { token }),
 

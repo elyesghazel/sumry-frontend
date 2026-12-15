@@ -277,13 +277,43 @@ export type Subscription = {
   accountName: string | null;
   paidLast12Months: number;
   planned: boolean;
+
+  /** The normalised payee: what dismissal works on. Not unique: two plans can share one. */
+  key: string;
+  /** PLANNED when a planned transaction backs it, DETECTED when only the history does. */
+  source: SubscriptionSource;
+  /** TRIAL is reserved; the backend does not send it yet. */
+  status: SubscriptionStatus;
+  /** Cost per month in the base currency (same figure as monthlyEquivalent). */
+  perMonth: number;
+  /** One charge in the base currency: the plan's amount when planned, else the median. */
+  amount: number;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW';
+  /** One line on why it is listed, shown under the name. */
+  reason: string;
+  plannedId: string | null;
+  /** Always null for now; shown when ever set. */
+  trialEnds: string | null;
+  thenAmount: number | null;
 };
+
+export type SubscriptionSource = 'PLANNED' | 'DETECTED';
+export type SubscriptionStatus = 'PLANNED' | 'DETECTED' | 'TRIAL' | 'ENDED';
+
+/** A payee ruled out with "Not a subscription". */
+export type DismissedSubscription = { key: string; name: string; dismissedAt: string };
+
+export type NextCharge = { key: string; name: string; date: string; amount: number };
 
 export type Subscriptions = {
   subscriptions: Subscription[];
   activeCount: number;
   monthlyTotal: number;
   yearlyTotal: number;
+  dismissed: DismissedSubscription[];
+  /** Charges of running subscriptions from today through today + 30 days. */
+  next30Days: number;
+  nextCharge: NextCharge | null;
 };
 
 export type Forecast = {

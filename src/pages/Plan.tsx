@@ -15,7 +15,9 @@ import {
   formatSigned,
   formatWhole,
   isoDay,
+  subscriptionRowKey,
   mergePots,
+  planPrefill,
   relativeDays,
   startOfDay,
 } from '../../core';
@@ -77,7 +79,7 @@ export function Plan({ route }: { route: Route }) {
   const book = (o: Occurrence) => act(`Booked ${o.name}`, () => api.bookPlanned(token!, o.plannedId, dayOf(o.date) < today ? today : dayOf(o.date)));
   const skip = (o: Occurrence) => act(`Skipped ${o.name} on ${formatShortDate(o.date)}`, () => api.skipPlanned(token!, o.plannedId, dayOf(o.date)));
   const planSubscription = (s: Subscription) => {
-    setPrefill({ name: s.name, amount: s.medianAmount, frequency: s.interval === 'QUARTERLY' ? 'MONTHLY' : s.interval, categoryLabel: s.categoryLabel, accountId: s.accountId ?? undefined, startDate: s.nextExpected });
+    setPrefill(planPrefill(s));
     setPlannedEditor(null);
   };
 
@@ -186,11 +188,16 @@ export function Plan({ route }: { route: Route }) {
           ) : <Empty>Add rent, salary and the subscriptions you know about. “Safe to spend” on Today is built from these.</Empty>}
         </Section>
 
-        <Section span="span-5" title="Subscriptions" action={subscriptions ? <span className="tiny faint num">{formatAmount(subscriptions.monthlyTotal)}/mo · {formatWhole(subscriptions.yearlyTotal)}/yr</span> : null}>
+        <Section span="span-5" title="Subscriptions" action={
+          <span className="row" style={{ gap: 10 }}>
+            {subscriptions ? <span className="tiny faint num">{formatAmount(subscriptions.monthlyTotal)}/mo · {formatWhole(subscriptions.yearlyTotal)}/yr</span> : null}
+            <a className="link small" href={href('subscriptions')}>All →</a>
+          </span>
+        }>
           {subscriptions?.subscriptions.length ? (
             <div className="list tight">
               {subscriptions.subscriptions.map((s) => (
-                <div className="row-between" key={s.name}>
+                <div className="row-between" key={s.key ? subscriptionRowKey(s) : s.name}>
                   <span className="dot-row" style={{ minWidth: 0 }}>
                     <Swatch color={s.categoryColor ?? 'var(--ink-3)'} />
                     <span className="truncate" style={{ opacity: s.active ? 1 : 0.5 }}>{s.name}<span className="tiny faint"> · {s.interval.toLowerCase()} · next {formatShortDate(s.nextExpected)}</span></span>

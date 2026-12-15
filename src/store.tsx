@@ -411,9 +411,9 @@ export function categoryColor(key: string, explicit?: string | null): string {
 
 // ------------------------------------------------------------------- routing
 
-export type Page = 'today' | 'activity' | 'import' | 'plan' | 'insights' | 'settings' | 'account' | 'admin' | 'owed';
+export type Page = 'today' | 'activity' | 'import' | 'plan' | 'subscriptions' | 'insights' | 'settings' | 'account' | 'admin' | 'owed';
 
-const PAGES: Page[] = ['today', 'activity', 'import', 'plan', 'insights', 'settings', 'account', 'admin', 'owed'];
+const PAGES: Page[] = ['today', 'activity', 'import', 'plan', 'subscriptions', 'insights', 'settings', 'account', 'admin', 'owed'];
 
 /** Pages that also answer on a real path, e.g. `/admin`; they are moved into the hash. */
 const PATH_PAGES: Page[] = ['admin'];
